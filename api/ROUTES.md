@@ -1,7 +1,7 @@
 # SpendVault API contract
 
 Change this file FIRST, then the code. JSON everywhere. Auth = `Authorization: Bearer <accessToken>`.
-Errors: `{ "error": string, "code"?: string }`. Anything outside the caller's data → **404** (never 403).
+Errors: `{ "error": string, "code"?: string }`. Anything outside the caller's data → **404** (never 403). The one exception is accountant access (Business mode): a request carrying `X-SpendVault-Client` that is a write or hits a route outside the accountant allow-list → **403**.
 Money values are **numbers in major units** (₹123.45 → `123.45`), rounded to 2 dp. Dates are `YYYY-MM-DD`; timestamps ISO-8601.
 Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categories (`card_payment`, `income`, `transfers`, `investments`; see `src/lib/categories.ts`).
 
@@ -18,7 +18,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
 - `POST /auth/password-reset/confirm` `{ token, password }` → 204; 400 `invalid_or_expired_token`
 
 `AuthResponse = { accessToken, refreshToken, user: User }`
-`User = { id, email, displayName, baseCurrency, alertEmails, deleteOriginals, monthlyBudget: number|null, timezone: string|null, digestWeekly: boolean, digestMonthly: boolean, createdAt }`
+`User = { id, email, displayName, baseCurrency, alertEmails, deleteOriginals, monthlyBudget: number|null, timezone: string|null, digestWeekly: boolean, digestMonthly: boolean, businessMode: boolean, businessName: string|null, createdAt }`
 `timezone` = the browser's IANA zone (the web app sends it); it decides "today" for card dues, return windows, digests and month boundaries. null → by currency (INR → Asia/Kolkata, else America/New_York). `lib/userTime.ts`.
 
 ## Me / setup
@@ -31,13 +31,14 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
     llmEnabled: boolean,
     features: { household: boolean },     // HOUSEHOLD_ENABLED (on unless "false")
     household: { id, name, memberCount }|null,
+    accountantClients: number,             // businesses that gave this user read-only accountant access (0006)
     plan: "free"|"plus",                   // effective plan: always "plus" while BILLING=off (0004)
     billing: { enabled: boolean, status: string|null, interval: "month"|"year"|null, renewsAt: string|null,
       cancelAtPeriodEnd: boolean, hasCustomer: boolean,
       features: Record<PlusFeature, boolean>, limits: { budgets: number|null, goals: number|null } }
   }
   ```
-- `PATCH /me` `{ displayName?, alertEmails?, deleteOriginals?, baseCurrency? ("USD"|"INR"), monthlyBudget?: number|null, timezone?: string|null, digestWeekly?: boolean, digestMonthly?: boolean }` → `Me` (`monthlyBudget` 0/null clears it; an unknown `timezone` → 400)
+- `PATCH /me` `{ displayName?, alertEmails?, deleteOriginals?, baseCurrency? ("USD"|"INR"), monthlyBudget?: number|null, timezone?: string|null, digestWeekly?: boolean, digestMonthly?: boolean, businessMode?: boolean, businessName?: string|null (≤ 80) }` → `Me` (`monthlyBudget` 0/null clears it; an unknown `timezone` → 400)
 - `DELETE /me` `{ password }` → 204. Cancels any Stripe subscription (best effort), leaves any household, then deletes the user and ALL their data (cascade). 401 `invalid_credentials`.
 - `GET /me/export` → `{ transactions: Transaction[], accounts: Account[], alerts: Alert[], receipts: Array<Receipt & { items: ReceiptItem[] }>, splits, refunds, goals, categoryRules, calculatorScenarios }` (JSON download of everything parsed; always free)
 - `GET /me/export/transactions.csv` → `text/csv` (UTF-8 BOM, CRLF): `date, merchant, description, category, amount, direction, signed_amount, currency, account, source, tags, note, receipt_id, transaction_id` (non-superseded, newest first). Text cells starting with `= + - @` get a leading `'` (no formula injection).
@@ -86,8 +87,8 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
 
 ## SpendVault Plus (0004)
 Billing is behind `BILLING` (default `off`). Off → every user is effectively Plus, nothing is gated, and the checkout/portal routes answer 409 `billing_off`. The free/Plus split is ONE map in `src/lib/plan.ts`:
-`PlusFeature = "ask"|"household"|"digests"|"unlimited_budgets"|"unlimited_goals"|"tax_export"|"price_tracker"`. Free keeps forwarding, uploads, categories, the dashboard, alerts, receipts, manual cash spends, rollover, calculators and every export except the tax CSV; free caps: 3 category budgets, 1 goal.
-A gated call answers **402** `{ error: "plus_required", code: "PLUS_REQUIRED", feature }`: `POST /ask`, `GET /receipts/prices`, `GET /me/export/tax.csv`, `POST /household/invites` (joining stays free), `scope=household` on `/dashboard` + `/transactions` (needs any Plus member in the household), a 4th `PUT /budgets/:category` (editing an existing one is fine), a 2nd `POST /goals`. Weekly/monthly digests are skipped for free users. `GET /ask/usage` adds `allowed: boolean`.
+`PlusFeature = "ask"|"household"|"digests"|"unlimited_budgets"|"unlimited_goals"|"tax_export"|"price_tracker"|"business"`. Free keeps forwarding, uploads, categories, the dashboard, alerts, receipts, manual cash spends, rollover, calculators and every export except the tax CSV; free caps: 3 category budgets, 1 goal.
+A gated call answers **402** `{ error: "plus_required", code: "PLUS_REQUIRED", feature }`: `POST /ask`, `GET /receipts/prices`, `GET /me/export/tax.csv`, every `/business/*` route (an accountant's reads use the owner's plan), `POST /household/invites` (joining stays free), `scope=household` on `/dashboard` + `/transactions` (needs any Plus member in the household), a 4th `PUT /budgets/:category` (editing an existing one is fine), a 2nd `POST /goals`. Weekly/monthly digests are skipped for free users. `GET /ask/usage` adds `allowed: boolean`.
 Plus = Stripe status `active`, `trialing` or `past_due` (and not > 3 days past `renewsAt`). Stripe TEST keys only (`sk_test_`/`rk_test_`) unless `STRIPE_ALLOW_LIVE=true`.
 - `GET /billing/plans` (public) → `{ enabled, prices: { USD: { month: 3, year: 29 }, INR: { month: 79, year: 599 } }, features: Array<{ key, label, plan }>, freeCore: string[], freeLimits: { budgets, goals } }`
 - `POST /billing/checkout` `{ interval: "month"|"year" }` → `{ url }` (Stripe Checkout, subscription mode, price `STRIPE_PRICE_<USD|INR>_<MONTH|YEAR>` by base currency; returns to `WEB_ORIGIN/plan?status=success|cancelled`). 409 `billing_off` / `already_plus`; 503 `billing_unavailable` (keys or price id missing); 502 `billing_failed`; 10/hour.
@@ -100,12 +101,16 @@ Plus = Stripe status `active`, `trialing` or `past_due` (and not > 3 days past `
 - `PATCH /accounts/:id` `{ label?: string|null, includeInNetWorth?: boolean }` → `Account`
 
 ## Transactions
-- `GET /transactions?from=&to=&category=&accountId=&documentId=&q=&tag=&direction=&source=statement|alert|csv|manual&scope=me|household&member=all|<userId>&limit=100&cursor=` (`q` matches merchant, description and note; `tag` = one tag) → `{ items: Transaction[], nextCursor: string|null }` (newest `postedOn` first; superseded rows excluded). `scope=household` reads every household member's rows (or `member`'s; 404 if not a member) and adds `ownerId` to each item; other members' rows stay read-only (PATCH/detail → 404).
+- `GET /transactions?from=&to=&category=&accountId=&documentId=&q=&tag=&direction=&source=statement|alert|csv|manual&scope=me|household&member=all|<userId>&biz=business|personal|split|unmarked&limit=100&cursor=` (`q` matches merchant, description and note; `tag` = one tag; `biz` filters on the effective business marker, `business` = business + split) → `{ items: Transaction[], nextCursor: string|null }` (newest `postedOn` first; superseded rows excluded). `scope=household` reads every household member's rows (or `member`'s; 404 if not a member) and adds `ownerId` to each item; other members' rows stay read-only (PATCH/detail → 404).
   ```
   Transaction = { id, accountId: string|null, documentId: string|null, postedOn, descriptionRaw, merchant, category,
     amount: number, direction: "debit"|"credit", currency, sourceKind: "statement"|"alert"|"csv"|"manual", categoryLocked: boolean,
     receiptId: string|null,                                               // the linked receipt, if any
-    tags: string[], note: string|null, hasSplit: boolean }
+    tags: string[], note: string|null, hasSplit: boolean,
+    // 0006 business mode (effective: the row's own marker, else a business rule for its merchant, else null = unmarked)
+    bizUse: "business"|"personal"|"split"|null, bizPct: number|null (100 / 0 / 1..99), bizByRule: boolean,
+    scheduleCLine: ScheduleCLineKey|null,            // own override, else the rule's, else the category default (null = not on Schedule C)
+    scheduleCLineOverride: ScheduleCLineKey|"none"|null }
   ```
 - `GET /transactions/:id` → `Transaction & { receipt: ReceiptDetail|null, splits: SplitPart[], refund: RefundWatch|null }` (transaction detail view with the receipt's line items)
 - `PATCH /transactions/:id` `{ category?, applyToMerchant?: boolean, tags?: string[], note?: string|null, postedOn?, amount?, merchant?, direction?, accountId?: string|null }` (at least one) → `Transaction`. `postedOn`/`amount`/`merchant`/`direction`/`accountId` edit manual rows only (409 `not_manual`; same validation as POST). `applyToMerchant` upserts a category rule and recategorizes all of this user's unlocked transactions with that merchant (past and future). Tags are normalized (lowercase, `a-z0-9-_`, ≤ 30 chars, ≤ 10); notes ≤ 500 chars, empty clears.
@@ -275,6 +280,39 @@ ReturnWindow = { source: "typical"|"custom"|null, policyName: string|null, days:
 - `POST /receipts/:id/extract` → 202 `ReceiptDetail` (re-run AI extraction); 503 `llm_unavailable`; 409 `original_deleted`
 - `POST /receipts/rematch` → `{ matched: number }` (rate limited)
 - `DELETE /receipts/:id` → 204 (deletes the document, the receipt and its items; the transaction stays)
+
+## Business mode (0006, **Plus**; BILLING=off → everyone)
+For US sole proprietors / single-member LLCs who mix business and personal spending on the same cards. Pure logic in `src/lib/business/scheduleC.ts` (markers, Schedule C math), `exports.ts` (CSV formats), `access.ts` (accountant guard); DB side in `business/db.ts`. **Not tax advice**: every Schedule C response carries `note`.
+Markers: a transaction's own `biz_use` (`business` = 100%, `personal` = 0%, `split` = `biz_pct` 1..99) wins; else a business rule for its merchant (`business_rules`, applied at read time, so future statements are marked too); else unmarked (the default). `PATCH /me { businessMode, businessName }` only changes what the web shows.
+`ScheduleCLineKey` (line): `advertising` 8, `car_truck` 9, `commissions` 10, `contract_labor` 11, `insurance` 15, `interest` 16, `legal_professional` 17, `office` 18, `rent` 20, `repairs` 21, `supplies` 22, `taxes_licenses` 23, `travel` 24a, `meals` 24b (**50% deductible**), `utilities` 25, `other` 27a. Default category → line map is `DEFAULT_LINE_FOR_CATEGORY` (dining/food delivery → meals, fuel → car & truck, telecom/utilities → utilities, subscriptions → office, shopping/groceries → supplies, rent → rent, insurance → insurance, travel/transport → travel, fees/education/other → other; entertainment, health, loans, cash, transfers, card payments, income, investments → none). Override per transaction (`scheduleCLine`, `"none"` = exclude) or per rule.
+Business spend = business share of debits (card payments and income never count; a business-marked transfer does). Business-marked `income` credits = gross receipts (Line 1, reference only). Other business credits (refunds) subtract from their line. Category splits (`PUT /transactions/:id/splits`) map part by part unless a line override is set. Amounts are rounded to cents per row before summing.
+`BizTransaction = { id, postedOn, merchant, descriptionRaw, amount, direction, category, currency, sourceKind, bizUse, bizPct, bizByRule, scheduleCLine, businessAmount: number|null, receiptId: string|null, note, tags, hasSplit }`
+Range params: `year=YYYY` or `from=&to=` (≤ 3 years); default = the owner's current calendar year.
+
+Owner + accountant (allow-listed, GET only):
+- `GET /business/profile` → `{ ownerId, businessName, ownerName, businessMode, currency, viewer: "owner"|"accountant", readOnly }` (`businessName` falls back to "<first name>'s business")
+- `GET /business/lines` → `{ lines: Array<{ key, line, label, deductiblePct }>, defaults: Record<category, key|null>, note }`
+- `GET /business/transactions?year|from&to&use=business|personal|split|unmarked|all (default business)&q=&limit=100&cursor=` → `{ from, to, items: BizTransaction[], nextCursor }` (accountants always get business + split only)
+- `GET /business/summary?month=YYYY-MM|year|from&to` → `{ from, to, currency, business, personal, unmarked, businessCount, personalCount, unmarkedCount, businessIncome }` (base currency only; personal/unmarked are `null` for accountants)
+- `GET /business/schedule-c?year=` → `{ year, currency, businessName, lines: Array<{ key, line, label, deductiblePct, amount, deductible, count }> (all 16, form order), totalExpenses, totalDeductible, grossReceipts, unmapped: { amount, count }, transactionCount, unmarkedCount: number|null (owner only), note }`
+- `GET /business/receipts/:id` → `ReceiptDetail` (accountant: only when the receipt's transaction is business/split; `refund` null). `GET /business/receipts/:id/image` → the decrypted original (same rule)
+- `GET /business/export/quickbooks.csv?year|from&to&businessOnly=true|false` → QuickBooks Online bank upload, 3 columns `Date, Description, Amount` (MM/DD/YYYY, money out negative, no BOM)
+- `GET /business/export/xero.csv?…` → Xero bank statement `Date, Amount, Payee, Description, Reference` (MM/DD/YYYY, money out negative, Reference = first 8 chars of the transaction id, no BOM)
+- `GET /business/export/accountant.csv?…` → `date, merchant, amount, business_pct, business_amount, schedule_c_line, category, receipt (yes|no), receipt_link, notes, tags` (expenses positive, refunds negative; `receipt_link` is a sign-in-required web link)
+  Exports are oldest first. `businessOnly=true` (default; forced for accountants) keeps business/split rows and carries the **business portion** of a split; `false` exports every row at its bank amount. 30/hour.
+
+Owner only (403 with the accountant header):
+- `PUT /business/transactions/mark` `{ ids: uuid[] (1–500), use?: "business"|"personal"|"split"|null, pct?: 1..99 (required for split), scheduleCLine?: key|"none"|null }` → `{ updated }` (bulk or single; ids that aren't the caller's are skipped; `use: null` = back to unmarked / the rule)
+- `GET /business/rules` → `{ items: Array<{ id, merchant, use, pct, scheduleCLine, createdAt }> }`; `POST /business/rules` `{ merchant, use, pct?, scheduleCLine? }` → 201 `{ rule, matched }` (upsert by lowercase merchant; `matched` = unmarked rows it now marks); `DELETE /business/rules/:id` → 204
+- `GET /business/accountants` → `{ items: Array<{ id, email, status: "pending"|"expired"|"active"|"revoked", accountantName, invitedAt, expiresAt, acceptedAt, revokedAt, lastAccessAt }> }`
+- `POST /business/accountants` `{ email }` → 201 `{ emailed, items }` (14-day link `WEB_ORIGIN/business/join?token=…` sent through `lib/mailer.ts`, token stored as sha256; re-inviting replaces a pending link; 400 `cannot_invite_self`; 409 `already_has_access` / `too_many_accountants` (5); 10/hour)
+- `DELETE /business/accountants/:id` → 204 (revoke; takes effect on the next request)
+
+Accountant side (their own account, no header):
+- `GET /accountant/clients` → `{ items: Array<{ ownerId, grantId, businessName, ownerName, since }> }`; `DELETE /accountant/clients/:ownerId` → 204 (give access back)
+- `GET /accountant/join?token=` → `{ valid, code: null|"invalid_or_expired_token"|"wrong_account"|"cannot_accept_own_invite", businessName, ownerName, email }`; `POST /accountant/join` `{ token }` → `{ ownerId, clients }` (signed in with the invited email)
+
+**Accountant reads**: send `X-SpendVault-Client: <ownerId>`. The guard (`accountantGuard`, onRequest, after auth) answers 403 `accountant_read_only` for any non-GET/HEAD, 403 `accountant_route_not_allowed` for any route outside `ACCOUNTANT_ROUTES` (documents, statements, PDF passwords, `/transactions`, `/me`, … are all refused), 404 without an active grant, and records `last_access_at` (≤ 1/min). Allowed reads then query the owner's rows filtered to business/split; personal and unmarked rows never leave the API.
 
 ## Calculators (0005)
 The math runs in the browser (`web/src/lib/calc.ts`, public `/calculators` and signed-in `/my-calculators`). The API only pre-fills and keeps optional saved inputs.

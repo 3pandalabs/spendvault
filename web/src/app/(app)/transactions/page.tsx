@@ -1,6 +1,6 @@
 "use client";
 
-import { ListOrdered, Lock, NotebookPen, Search, SplitSquareHorizontal, X } from "lucide-react";
+import { Briefcase, ListOrdered, Lock, NotebookPen, Search, SplitSquareHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
@@ -13,11 +13,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorMessage, getHousehold, listAccounts, listTags, listTransactions, updateTransaction } from "@/lib/api";
 import { TagChip } from "@/components/tools";
+import { BizPill, BizRowPanel, MarkControls } from "@/components/business";
 import { useSession } from "@/lib/session";
 import { CATEGORY_KEYS, categoryColor, categoryLabel } from "@/lib/categories";
 import { fmtCount, fmtDate, fmtMonth, moneyExact, monthRange } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
-import { TAX_TAGS, type Account, type CategoryKey, type Direction, type Transaction, type TransactionFilter } from "@/lib/types";
+import { TAX_TAGS, type Account, type BizFilter, type CategoryKey, type Direction, type Transaction, type TransactionFilter } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const PAGE = 100;
@@ -54,6 +55,7 @@ function Transactions() {
     documentId: params.get("documentId") ?? undefined,
     scope: params.get("scope") === "household" ? "household" : undefined,
     member: params.get("member") ?? undefined,
+    biz: (params.get("biz") as BizFilter | null) ?? undefined,
   };
   // `add=cash` opens the "Add cash spend" form; it is not a filter.
   const adding = params.get("add") === "cash";
@@ -118,6 +120,22 @@ function Transactions() {
     return r.from === filter.from && r.to === filter.to ? ym : "custom";
   })();
   const hasFilters = Boolean(filterKey);
+  // Business mode (0006): Business / Personal / Split markers, bulk-mark on your own rows.
+  const bizMode = Boolean(me.businessMode) && filter.scope !== "household";
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const toggleSel = (id: string) =>
+    setSelected((cur) => {
+      const n = new Set(cur);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const refreshAll = () => {
+    setEdited({});
+    setMore(null);
+    setSelected(new Set());
+    first.reload();
+  };
 
   return (
     <>
@@ -245,6 +263,15 @@ function Transactions() {
             ))}
           </select>
         </div>
+        {bizMode ? (
+          <select aria-label="Business or personal" className={`${selectClass} sm:max-w-xs`} value={filter.biz ?? ""} onChange={(e) => setFilter({ biz: e.target.value || undefined })}>
+            <option value="">Business and personal</option>
+            <option value="business">Business (incl. split)</option>
+            <option value="split">Split only</option>
+            <option value="personal">Personal</option>
+            <option value="unmarked">Not marked yet</option>
+          </select>
+        ) : null}
         <details className="text-sm" open={monthValue === "custom"}>
           <summary className="cursor-pointer text-fg-muted">Custom date range</summary>
           <div className="mt-2 grid grid-cols-2 gap-2 sm:max-w-md">
@@ -288,6 +315,26 @@ function Transactions() {
         />
       ) : (
         <>
+          {bizMode ? (
+            <div className="spa-tile spa-in mb-3 flex flex-wrap items-center gap-3 rounded-2xl p-3 text-sm">
+              <span className="inline-flex items-center gap-2 text-sky-100">
+                <Briefcase className="size-4 text-sky-300" aria-hidden />
+                {selected.size ? `${selected.size} selected` : "Tick charges to mark several at once"}
+              </span>
+              {selected.size ? (
+                <>
+                  <MarkControls compact ids={[...selected]} onDone={refreshAll} />
+                  <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+                    Deselect
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => setSelected(new Set(items.filter((t) => !t.ownerId || t.ownerId === me.id).map((t) => t.id)))}>
+                  Select all shown
+                </Button>
+              )}
+            </div>
+          ) : null}
           <div className={cn("spa-tile overflow-hidden rounded-2xl", first.loading && "opacity-60")}>
             <div className="hidden grid-cols-[7rem_minmax(0,1fr)_14rem_8rem] gap-3 border-b border-line bg-bg-subtle px-4 py-2 text-xs font-medium text-fg-muted md:grid">
               <span>Date</span>
@@ -302,6 +349,7 @@ function Transactions() {
                   t={t}
                   owner={t.ownerId && t.ownerId !== me.id ? (nameOf.get(t.ownerId) ?? "Partner") : null}
                   account={t.accountId ? accountById.get(t.accountId) : undefined}
+                  biz={bizMode ? { selected: selected.has(t.id), onToggle: () => toggleSel(t.id), onMarked: refreshAll } : null}
                   onSaved={(u, all) => {
                     if (all) {
                       setEdited({});
@@ -367,9 +415,12 @@ function TxnRow({
   t,
   owner,
   account,
+  biz,
   onSaved,
 }: {
   t: Transaction;
+  /** Business mode on: selection checkbox + marker controls (own rows only). */
+  biz?: { selected: boolean; onToggle: () => void; onMarked: () => void } | null;
   /** Set for another household member's transaction: read-only. */
   owner?: string | null;
   account?: Account;
@@ -379,6 +430,8 @@ function TxnRow({
   const [applyAll, setApplyAll] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [bizOpen, setBizOpen] = useState(false);
+  const canMark = Boolean(biz) && !owner;
 
   async function save() {
     if (!pending) return;
@@ -397,8 +450,18 @@ function TxnRow({
 
   const credit = t.direction === "credit";
   return (
-    <li className="px-4 py-3">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 md:grid-cols-[7rem_minmax(0,1fr)_14rem_8rem] md:items-center">
+    <li className={cn("px-4 py-3", canMark && biz?.selected && "bg-sky-400/[0.05]")}>
+      <div className={cn(canMark && "flex items-start gap-3")}>
+      {canMark ? (
+        <input
+          type="checkbox"
+          className="mt-1 size-4 shrink-0 accent-sky-400"
+          aria-label={`Select ${t.merchant}`}
+          checked={biz!.selected}
+          onChange={biz!.onToggle}
+        />
+      ) : null}
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 md:grid-cols-[7rem_minmax(0,1fr)_14rem_8rem] md:items-center">
         <span className="order-3 text-xs text-fg-muted md:order-none md:text-sm md:text-fg">{fmtDate(t.postedOn)}</span>
         <div className="order-1 min-w-0 md:order-none">
           <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium" title={t.descriptionRaw}>
@@ -418,6 +481,7 @@ function TxnRow({
               </Link>
             ) : null}
             {t.sourceKind === "manual" ? <CashPill /> : null}
+            {canMark ? <BizPill use={t.bizUse} pct={t.bizPct} byRule={t.bizByRule} /> : null}
             {t.hasSplit ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-violet-400/30 bg-violet-400/10 px-1.5 py-px text-[10px] font-medium tracking-wide text-violet-200 uppercase" title="Split across categories">
                 <SplitSquareHorizontal className="size-3" aria-hidden /> Split
@@ -479,8 +543,15 @@ function TxnRow({
         >
           {credit ? "+" : ""}
           {moneyExact(t.amount, t.currency)}
+          {canMark ? (
+            <button type="button" className="mt-0.5 block w-full text-right text-xs font-normal text-sky-300 hover:underline" aria-expanded={bizOpen} onClick={() => setBizOpen((o) => !o)}>
+              {t.bizUse ? "Change" : "Mark"}
+            </button>
+          ) : null}
         </span>
       </div>
+      </div>
+      {canMark && bizOpen ? <BizRowPanel t={t} onDone={() => (setBizOpen(false), biz!.onMarked())} /> : null}
       {pending ? (
         <div className="mt-2 flex flex-wrap items-center gap-3 rounded-lg bg-accent-soft p-2.5 text-sm">
           <span>

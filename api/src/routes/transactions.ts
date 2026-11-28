@@ -17,6 +17,7 @@ import { institutionName } from "../lib/institutions.js";
 import { num } from "../lib/money.js";
 import { recomputeAlertsForUser } from "../lib/insights/sweep.js";
 import { scopeUserIds } from "../lib/household/db.js";
+import { bizFields, bizFilterSql, ruleJson, type RuleJson } from "../lib/business/db.js";
 
 type TxnRow = typeof transactions.$inferSelect;
 type AccountRow = typeof accounts.$inferSelect;
@@ -25,7 +26,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The `Transaction` shape from ROUTES.md. `receiptId` = the linked receipt, if any. */
-export function transactionView(t: TxnRow, receiptId: string | null = null, hasSplit = false) {
+export function transactionView(t: TxnRow, receiptId: string | null = null, hasSplit = false, rule: RuleJson | null = null) {
   return {
     id: t.id,
     accountId: t.accountId,
@@ -43,6 +44,7 @@ export function transactionView(t: TxnRow, receiptId: string | null = null, hasS
     tags: t.tags ?? [],
     note: t.note ?? null,
     hasSplit,
+    ...bizFields(t, rule),
   };
 }
 
@@ -210,6 +212,7 @@ export async function transactionRoutes(fastify: FastifyInstance) {
           documentId: z.string().max(40).optional(),
           scope: z.enum(["me", "household"]).optional(),
           member: z.string().max(40).optional(),
+          biz: z.enum(["business", "personal", "split", "unmarked"]).optional(),
           limit: z.coerce.number().int().min(1).max(500).default(100),
           cursor: z.string().max(200).optional(),
         }),
@@ -230,6 +233,7 @@ export async function transactionRoutes(fastify: FastifyInstance) {
           t: transactions,
           receiptId: sql<string | null>`(SELECT r.id FROM receipts r WHERE r.transaction_id = ${transactions.id})`,
           hasSplit: sql<boolean>`EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = ${transactions.id})`,
+          rule: ruleJson,
         })
         .from(transactions)
         .where(
@@ -245,6 +249,7 @@ export async function transactionRoutes(fastify: FastifyInstance) {
             qs.source ? eq(transactions.sourceKind, qs.source) : undefined,
             like ? or(ilike(transactions.merchant, like), ilike(transactions.descriptionRaw, like), ilike(transactions.note, like)) : undefined,
             qs.tag ? sql`${normalizeTags([qs.tag])[0] ?? ""} = ANY(${transactions.tags})` : undefined,
+            bizFilterSql(qs.biz),
             cursor ? sql`(${transactions.postedOn}, ${transactions.id}) < (${cursor.postedOn}::date, ${cursor.id}::uuid)` : undefined,
           ),
         )
@@ -252,7 +257,7 @@ export async function transactionRoutes(fastify: FastifyInstance) {
         .limit(qs.limit + 1);
       const page = rows.slice(0, qs.limit);
       return {
-        items: page.map((r) => (household ? { ...transactionView(r.t, r.receiptId, r.hasSplit), ownerId: r.t.userId } : transactionView(r.t, r.receiptId, r.hasSplit))),
+        items: page.map((r) => (household ? { ...transactionView(r.t, r.receiptId, r.hasSplit, r.rule), ownerId: r.t.userId } : transactionView(r.t, r.receiptId, r.hasSplit, r.rule))),
         nextCursor: rows.length > qs.limit ? encodeCursor(page[page.length - 1].t) : null,
       };
     },

@@ -10,6 +10,7 @@ import { BarChart, Delta, HBarList, ShareStrip } from "@/components/charts";
 import { EmptyState, LoadError, PageHeader, Panel, PanelTitle, Skeleton, selectClass } from "@/components/common";
 import { AddReceiptButton } from "@/components/receipts";
 import { AskPanel } from "@/components/AskPanel";
+import { BusinessSplitCard } from "@/components/business";
 import { CardsPanel, DueBanner } from "@/components/cards";
 import { Button } from "@/components/ui/button";
 import { getDashboard, listTransactions } from "@/lib/api";
@@ -154,6 +155,7 @@ function ReceiptsPitch({ onUploaded }: { onUploaded: () => void }) {
 
 function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
   const router = useRouter();
+  const { me } = useSession();
   const cur = d.currency;
   const t = d.totals;
   const range = monthRange(d.month);
@@ -222,6 +224,7 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
       ) : (
         <>
           <PlanningRow d={d} />
+          {me.businessMode ? <BusinessSplitCard month={d.month} currency={cur} /> : null}
           <div className="grid gap-4 lg:grid-cols-2">
             <AskPanel />
             <CardsPanel />

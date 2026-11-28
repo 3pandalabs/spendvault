@@ -196,14 +196,15 @@ export function ReceiptItemsTable({
 }
 
 /** The decrypted original, fetched with the bearer token and shown from an object URL. */
-export function ReceiptImage({ receipt }: { receipt: Pick<Receipt, "id" | "hasImage" | "mimeType"> }) {
+/** `client` set (an owner id, or null for yourself) → the business-mode image route (accountant read-only view). */
+export function ReceiptImage({ receipt, client }: { receipt: Pick<Receipt, "id" | "hasImage" | "mimeType">; client?: string | null }) {
   const [state, setState] = useState<{ id: string; url?: string; error?: string } | null>(null);
   const isImage = receipt.mimeType.startsWith("image/");
   useEffect(() => {
     if (!receipt.hasImage || !isImage) return;
     let alive = true;
     let url: string | null = null;
-    fetchReceiptImage(receipt.id).then(
+    fetchReceiptImage(receipt.id, client).then(
       (blob) => {
         url = URL.createObjectURL(blob);
         if (alive) setState({ id: receipt.id, url });
@@ -214,7 +215,7 @@ export function ReceiptImage({ receipt }: { receipt: Pick<Receipt, "id" | "hasIm
       alive = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [receipt.id, receipt.hasImage, isImage]);
+  }, [receipt.id, receipt.hasImage, isImage, client]);
 
   if (!receipt.hasImage) {
     return (

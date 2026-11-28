@@ -7,6 +7,7 @@ import {
   BadgeCheck,
   Bell,
   BellRing,
+  Briefcase,
   CalendarClock,
   Camera,
   Check,
@@ -30,6 +31,7 @@ import {
   Share2,
   ShieldCheck,
   Trash2,
+  UserCheck,
   Users,
   Wallet,
 } from "lucide-react";
@@ -155,6 +157,30 @@ const FEATURES = [
 ];
 
 // The 8 public calculators at /calculators (labels match web/src/components/calculators.tsx).
+// "For local business owners" (business mode, 0006). Truthful copy only; no pricing while billing is off.
+const BUSINESS = [
+  {
+    icon: Briefcase,
+    t: "Business or personal, per charge",
+    b: "Same card for the salon supplies and the groceries? Mark each charge Business, Personal or a split like 60% business. Select many at once, or set a rule so a merchant is always business.",
+  },
+  {
+    icon: FileText,
+    t: "A Schedule C summary",
+    b: "Your business share grouped by IRS Schedule C line (supplies, car and truck, advertising, utilities and more), with meals counted at 50%. A summary to check with your accountant, not tax advice.",
+  },
+  {
+    icon: FileSpreadsheet,
+    t: "Exports for QuickBooks, Xero or your CPA",
+    b: "Download a QuickBooks Online bank-upload CSV, a Xero bank statement CSV, or an accountant CSV with business %, Schedule C line and receipt links. Pick a tax year or any dates.",
+  },
+  {
+    icon: UserCheck,
+    t: "Read-only access for your accountant",
+    b: "Invite your accountant by email. They see only what you marked as business, with receipts, never your personal spending, statements or passwords. Remove access any time and see when they last looked.",
+  },
+] as const;
+
 const CALCULATORS = [
   { t: "FIRE number", b: "How much you need to stop working, with Lean, Fat, Coast and Barista FIRE." },
   { t: "Compound interest", b: "What monthly investing grows to, with an optional yearly step-up." },
@@ -488,6 +514,27 @@ export default function Home() {
               </div>
             ))}
           </div>
+        </section>
+
+        {/* For local business owners (business mode) */}
+        <section id="business" className="mx-auto w-full max-w-6xl px-6 pb-20">
+          <SectionTitle eyebrow="For local business owners" title={<>Run a business on the same cards? <span className="spv-shimmer">Keep the two apart.</span></>} />
+          <p className="mt-5 max-w-2xl text-lg text-zinc-400">
+            For sole proprietors and single-member LLCs: the salon, the contractor, the food truck, the corner shop. Turn on business mode in Settings and
+            SpendVault splits your spending into business and personal, ready for tax time.
+          </p>
+          <div className="mt-10 grid gap-5 sm:grid-cols-2">
+            {BUSINESS.map((f) => (
+              <div key={f.t} className={TILE}>
+                <span className="grid size-10 place-items-center rounded-xl bg-sky-400/10">
+                  <f.icon className="size-5 text-sky-300" aria-hidden />
+                </span>
+                <h3 className="mt-4 text-base font-semibold text-zinc-100">{f.t}</h3>
+                <p className="mt-1 text-sm text-zinc-400">{f.b}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-4 text-xs text-zinc-500">SpendVault is not a tax preparer and doesn&apos;t give tax advice. Exports are files you import yourself; nothing connects to QuickBooks or Xero.</p>
         </section>
 
         {/* Free calculators: public, no sign-in */}

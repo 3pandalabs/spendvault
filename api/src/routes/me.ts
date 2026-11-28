@@ -25,6 +25,7 @@ import { householdEnabled, householdView, leaveHousehold, membershipOf } from ".
 import { accountLabel } from "../lib/insights/load.js";
 import { categoryLabel } from "../lib/insights/util.js";
 import { num, toDbAmount, toNum } from "../lib/money.js";
+import { clientCount } from "../lib/business/db.js";
 
 function csvReply(reply: FastifyReply, filename: string, csv: string) {
   return reply
@@ -63,6 +64,8 @@ async function meView(u: UserRow) {
     ...billingSummary(u),
     features: { household: householdEnabled() },
     household: await householdSummary(u.id),
+    // Businesses that shared read-only access with this user (the "Viewing <business>" switcher).
+    accountantClients: await clientCount(u.id),
   };
 }
 
@@ -113,15 +116,19 @@ export async function meRoutes(fastify: FastifyInstance) {
             timezone: z.string().max(64).refine(isValidTimeZone, "unknown time zone").nullable(),
             digestWeekly: z.boolean(),
             digestMonthly: z.boolean(),
+            // 0006 business mode
+            businessMode: z.boolean(),
+            businessName: z.string().trim().max(80).nullable(),
           })
           .partial()
           .strict(),
       },
     },
     async (req, reply) => {
-      const { monthlyBudget, ...rest } = req.body;
+      const { monthlyBudget, businessName, ...rest } = req.body;
       const patch = {
         ...rest,
+        ...(businessName !== undefined ? { businessName: businessName ? businessName : null } : {}),
         ...(monthlyBudget !== undefined ? { monthlyBudget: monthlyBudget ? toDbAmount(monthlyBudget) : null } : {}),
       };
       const [u] =

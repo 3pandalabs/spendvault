@@ -8,6 +8,9 @@ import { loggerOptions } from "./lib/logRedact.js";
 import { recordRequest, startCpuSampler } from "./metrics/collector.js";
 import { authRoutes } from "./routes/auth.js";
 import { billingRoutes } from "./routes/billing.js";
+import { businessRoutes } from "./routes/business.js";
+import { accountantGuard } from "./lib/business/access.js";
+import { activeGrant, touchGrant } from "./lib/business/db.js";
 import { calculatorRoutes } from "./routes/calculators.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { documentRoutes } from "./routes/documents.js";
@@ -32,6 +35,8 @@ app.setSerializerCompiler(serializerCompiler);
 
 await app.register(cors, { origin: env.CORS_ORIGINS, credentials: true, methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] });
 await app.register(authPlugin);
+// Accountant reads (X-SpendVault-Client): GET-only, allow-listed routes, active grant (lib/business/access.ts).
+app.addHook("onRequest", accountantGuard(activeGrant, touchGrant));
 
 const startedAt = new Date().toISOString();
 app.get("/health", async () => ({ ok: true, commit: env.GIT_COMMIT, startedAt }));
@@ -68,6 +73,7 @@ await app.register(dashboardRoutes);
 await app.register(planningRoutes);
 await app.register(toolRoutes);
 await app.register(billingRoutes);
+await app.register(businessRoutes);
 await app.register(calculatorRoutes);
 await app.register(whatsappRoutes);
 await app.register(internalRoutes);

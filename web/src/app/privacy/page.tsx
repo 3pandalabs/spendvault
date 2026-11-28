@@ -25,7 +25,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="27 November 2026"
+      updated="28 November 2026"
       toc={TOC}
       intro={
         <>
@@ -130,6 +130,15 @@ export default function PrivacyPage() {
           amount, account) in combined views. Statements, receipts, alerts, budgets, net worth and settings are never shared. Anyone can leave
           at any time and sharing stops immediately.
         </p>
+        <H3>Business mode and accountant access (only if you use it)</H3>
+        <p>
+          If you turn on business mode, we store that setting, your business name if you give one, whether each transaction is business,
+          personal or a split (and its business percentage), any Schedule C line you choose, and your &quot;this merchant is always business&quot;
+          rules. If you invite an accountant, we store their email address and a one-time invite link (kept as a hash) for 14 days, and email
+          them the invite. Once they accept, they can read, but never change, the transactions you marked business or split, their receipts,
+          your Schedule C summary and the business exports. They can&apos;t see personal or unmarked transactions, statements, PDF passwords or
+          settings. We record when they last looked so you can see it, and you can remove their access at any time.
+        </p>
         <H3>PDF passwords</H3>
         <p>Passwords you save so we can open locked statement PDFs, stored encrypted, as described in section 6.</p>
         <H3>WhatsApp number (only if you link it)</H3>
@@ -217,7 +226,7 @@ export default function PrivacyPage() {
           <li>PDF passwords and stored original documents, including receipt images, are encrypted with AES-256-GCM before they&apos;re written to disk.</li>
           <li>
             Every request is checked against your account. Nobody else&apos;s account can reach your data, except household members you chose
-            to share transactions with.
+            to share transactions with and an accountant you gave read-only access to your business-marked records.
           </li>
           <li>Access to production systems is limited to the 3PandaLabs team and protected by multi-factor access controls.</li>
         </UL>
