@@ -297,4 +297,5 @@ export const receiptDocColumns = {
   createdAt: documents.createdAt,
 };
 
-export const receiptItemCount = sql<number>`(SELECT count(*)::int FROM receipt_items i WHERE i.receipt_id = ${receipts.id})`;
+// Qualified by hand: in a select list drizzle renders ${receipts.id} as a bare "id", which binds to i.id.
+export const receiptItemCount = sql<number>`(SELECT count(*)::int FROM receipt_items i WHERE i.receipt_id = "receipts"."id")`;

@@ -17,7 +17,7 @@ import { institutionName } from "../lib/institutions.js";
 import { num } from "../lib/money.js";
 import { recomputeAlertsForUser } from "../lib/insights/sweep.js";
 import { scopeUserIds } from "../lib/household/db.js";
-import { bizFields, bizFilterSql, ruleJson, type RuleJson } from "../lib/business/db.js";
+import { bizFields, bizFilterSql, businessRuleFor, ruleJson, type RuleJson } from "../lib/business/db.js";
 
 type TxnRow = typeof transactions.$inferSelect;
 type AccountRow = typeof accounts.$inferSelect;
@@ -231,8 +231,9 @@ export async function transactionRoutes(fastify: FastifyInstance) {
       const rows = await db
         .select({
           t: transactions,
-          receiptId: sql<string | null>`(SELECT r.id FROM receipts r WHERE r.transaction_id = ${transactions.id})`,
-          hasSplit: sql<boolean>`EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = ${transactions.id})`,
+          // Qualified by hand: drizzle renders select-list columns bare, and a bare "id" here binds to r.id / s.id.
+          receiptId: sql<string | null>`(SELECT r.id FROM receipts r WHERE r.transaction_id = "transactions"."id")`,
+          hasSplit: sql<boolean>`EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = "transactions"."id")`,
           rule: ruleJson,
         })
         .from(transactions)
@@ -318,7 +319,7 @@ export async function transactionRoutes(fastify: FastifyInstance) {
       });
       req.log.info({ userId, txnId: row.id }, "manual transaction added");
       afterManualWrite(userId, (o, m) => req.log.warn(o, m));
-      return reply.code(201).send(transactionView(row));
+      return reply.code(201).send(transactionView(row, null, false, await businessRuleFor(userId, row.merchant)));
     },
   );
 
@@ -428,7 +429,7 @@ export async function transactionRoutes(fastify: FastifyInstance) {
       if (manualEdit) afterManualWrite(userId, (o, m) => req.log.warn(o, m));
       else if (category) void recomputeAlertsForUser(userId).catch((err) => req.log.warn({ userId, err: String(err) }, "alert recompute failed"));
       const extra = await txnExtras(userId, updated.id);
-      return transactionView(updated, extra.receiptId, extra.hasSplit);
+      return transactionView(updated, extra.receiptId, extra.hasSplit, await businessRuleFor(userId, updated.merchant));
     },
   );
 

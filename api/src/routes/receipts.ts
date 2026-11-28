@@ -24,6 +24,7 @@ import {
   type ReceiptRow,
 } from "../lib/receipts/db.js";
 import { transactionView } from "./transactions.js";
+import { businessRuleFor } from "../lib/business/db.js";
 import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTags } from "../lib/txnTools.js";
 import { suggestHsaFsa } from "../lib/tax.js";
 import { returnWindow, RETURN_POLICIES } from "../lib/receipts/returns.js";
@@ -456,7 +457,9 @@ export async function receiptRoutes(fastify: FastifyInstance) {
     const today = await userToday(userId);
     const watch = await db.select().from(refundWatches).where(and(eq(refundWatches.userId, userId), eq(refundWatches.transactionId, t.id))).limit(1);
     const refund = watch.length ? (await refundWatchViews(userId, watch, today))[0] : (receipt?.refund ?? null);
-    return { ...transactionView(t, r?.id ?? null, splits.length > 0), receipt, splits, refund };
+    // Business markers resolve at read time like the list endpoints: own marker, else the merchant's business rule.
+    const rule = await businessRuleFor(userId, t.merchant);
+    return { ...transactionView(t, r?.id ?? null, splits.length > 0, rule), receipt, splits, refund };
   });
 }
 

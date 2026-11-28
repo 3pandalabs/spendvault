@@ -681,6 +681,8 @@ export type BusinessSummary = {
   personalCount: number | null;
   unmarkedCount: number | null;
   businessIncome: number;
+  /** Rows in other currencies, left out of the totals (no FX). Optional for older API builds. */
+  otherCurrency?: { count: number; currencies: string[] };
 };
 
 export type ScheduleC = {
@@ -694,6 +696,8 @@ export type ScheduleC = {
   unmapped: { amount: number; count: number };
   transactionCount: number;
   unmarkedCount: number | null;
+  /** Business rows in other currencies, left out of the totals (no FX). Optional for older API builds. */
+  otherCurrency?: { count: number; currencies: string[] };
   note: string;
 };
 
