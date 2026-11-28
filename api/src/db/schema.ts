@@ -234,6 +234,8 @@ export const ALERT_KINDS = [
   "warranty",
   "refund_missing",
   "trial_converted",
+  // A bank's "your statement is ready" mail with no file (lib/ingest/store.ts).
+  "statement_ready",
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 

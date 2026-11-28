@@ -3,13 +3,15 @@
 import { and, eq } from "drizzle-orm";
 import { simpleParser, type ParsedMail } from "mailparser";
 import { db } from "../../db/index.js";
-import { documents, forwardingConfirmations, receipts, users, type DocumentSource } from "../../db/schema.js";
+import { alerts, documents, forwardingConfirmations, receipts, users, type DocumentSource } from "../../db/schema.js";
 import { env } from "../../env.js";
 import { encrypt, sha256Hex } from "../crypto.js";
 import { institutionFromSender, institutionFromText } from "../institutions.js";
 import { looksLikeReceipt, looksLikeReceiptSubject, MIN_RECEIPT_IMAGE_BYTES } from "../receipts/detect.js";
 import { looksLikeAlert } from "./alert.js";
-import { detectForwardingConfirmation, fileTypeOf, isStatementAttachment, mimeFor } from "./classify.js";
+import { confirmationAuthentic } from "./dkim.js";
+import { detectForwardingConfirmation, fileTypeOf, isStatementAttachment, looksLikeStatementReady, mimeFor, safeConfirmUrl } from "./classify.js";
+import { ingestLog } from "./log.js";
 
 export type DocRow = typeof documents.$inferSelect;
 
@@ -66,7 +68,7 @@ export async function storeDocument(d: NewDocument): Promise<{ doc: DocRow; crea
 
 export type EmailIngestResult = {
   docs: Array<{ doc: DocRow; created: boolean }>;
-  ignored: "forwarding_confirmation" | "not_financial" | null;
+  ignored: "forwarding_confirmation" | "forwarding_confirmation_unverified" | "statement_ready" | "not_financial" | null;
 };
 
 /** The alert text we store: subject + plain body + the mail's date (fallback when the body has none). */
@@ -84,7 +86,21 @@ export async function ingestEmail(userId: string, raw: Buffer, source: DocumentS
 
   const conf = detectForwardingConfirmation(from, subject, mail.text ?? null);
   if (conf) {
-    await db.insert(forwardingConfirmations).values({ userId, ...conf });
+    // A forged "Gmail confirmation" would put a phishing link in front of the
+    // user: trust only the receiving server's verdict or a valid DKIM signature.
+    const auth = await confirmationAuthentic({ raw, headerLines: mail.headerLines ?? [], from, provider: conf.provider });
+    if (!auth.ok) {
+      ingestLog.warn({ userId, provider: conf.provider, trustedHeader: auth.trustedHeader }, "unauthenticated forwarding confirmation dropped");
+      return { docs: [], ignored: "forwarding_confirmation_unverified" };
+    }
+    ingestLog.info({ userId, provider: conf.provider, via: auth.via }, "forwarding confirmation stored");
+    await db.insert(forwardingConfirmations).values({
+      userId,
+      provider: conf.provider,
+      forwardFrom: conf.forwardFrom?.slice(0, 320) ?? null,
+      code: conf.code,
+      confirmUrl: safeConfirmUrl(conf.provider, conf.confirmUrl),
+    });
     return { docs: [], ignored: "forwarding_confirmation" };
   }
 
@@ -133,7 +149,14 @@ export async function ingestEmail(userId: string, raw: Buffer, source: DocumentS
     );
     return { docs, ignored: null };
   }
-  if (!looksLikeAlert(text)) return { docs: [], ignored: "not_financial" };
+  if (!looksLikeAlert(text)) {
+    // "Your statement is ready" from a bank, with no file: tell the user where to get it.
+    if (senderInst && looksLikeStatementReady(subject, mail.text ?? null)) {
+      await noteStatementReady(userId, senderInst.key, senderInst.name, mail.date ?? new Date());
+      return { docs: [], ignored: "statement_ready" };
+    }
+    return { docs: [], ignored: "not_financial" };
+  }
   docs.push(
     await storeDocument({
       userId,
@@ -148,4 +171,26 @@ export async function ingestEmail(userId: string, raw: Buffer, source: DocumentS
     }),
   );
   return { docs, ignored: null };
+}
+
+/**
+ * An in-app notice (alerts row, kind statement_ready) for a bank's "statement
+ * is ready" mail. One per bank per month (dedupe key), and the daily alert
+ * digest emails it at most once, so the email nudge is rate limited too.
+ */
+export async function noteStatementReady(userId: string, institution: string, name: string, when: Date): Promise<boolean> {
+  const month = when.toISOString().slice(0, 7);
+  const rows = await db
+    .insert(alerts)
+    .values({
+      userId,
+      kind: "statement_ready",
+      dedupeKey: `statement_ready:${institution}:${month}`,
+      title: `Your ${name} statement is ready`,
+      body: `${name} emailed that a new statement is ready, but without the file. Download the PDF (or CSV/OFX) from ${name}'s website or app and upload it in SpendVault > Inbox.`,
+      data: { institution, href: "/documents" },
+    })
+    .onConflictDoNothing({ target: [alerts.userId, alerts.dedupeKey] })
+    .returning({ id: alerts.id });
+  return rows.length > 0;
 }

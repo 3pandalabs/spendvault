@@ -68,7 +68,11 @@ export function reconcile(args: {
 export function fingerprints(accountId: string | null, txns: ParsedTxn[], namespace: "alert" | "statement" = "statement"): string[] {
   const seen = new Map<string, number>();
   return txns.map((t) => {
-    const base = `${namespace === "alert" ? "alert|" : ""}${accountId ?? ""}|${t.postedOn}|${t.amount.toFixed(2)}|${t.direction}|${normalizeDescription(t.description)}`;
+    // A bank-issued transaction id (OFX FITID) is the key when present: the same
+    // download imported twice, or an overlapping date range, maps to the same row.
+    const base = t.externalId
+      ? `fitid|${accountId ?? ""}|${t.externalId}`
+      : `${namespace === "alert" ? "alert|" : ""}${accountId ?? ""}|${t.postedOn}|${t.amount.toFixed(2)}|${t.direction}|${normalizeDescription(t.description)}`;
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     return createHash("sha256").update(`${base}|${n}`).digest("hex");

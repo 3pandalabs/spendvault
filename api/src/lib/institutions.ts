@@ -35,10 +35,10 @@ export const INSTITUTIONS: Institution[] = [
   { key: "canara", name: "Canara Bank", country: "IN", kinds: ["bank"], senders: ["canarabank.com"], names: /canara/i, passwordHint: null },
   { key: "chase", name: "Chase", country: "US", kinds: ["credit_card", "bank"], senders: ["chase.com"], names: /\bchase\b/i, passwordHint: null },
   { key: "amex_us", name: "American Express (US)", country: "US", kinds: ["credit_card"], senders: ["americanexpress.com", "welcome.americanexpress.com"], names: /american\s*express/i, passwordHint: null },
-  { key: "citi", name: "Citi", country: "US", kinds: ["credit_card", "bank"], senders: ["citi.com", "info.citi.com"], names: /\bciti(bank)?\b/i, passwordHint: null },
+  { key: "citi", name: "Citi", country: "US", kinds: ["credit_card", "bank"], senders: ["citi.com", "info.citi.com", "citibank.com", "citicards.com"], names: /\bciti(bank)?\b/i, passwordHint: null },
   { key: "capitalone", name: "Capital One", country: "US", kinds: ["credit_card", "bank"], senders: ["capitalone.com"], names: /capital\s*one/i, passwordHint: null },
   { key: "bofa", name: "Bank of America", country: "US", kinds: ["credit_card", "bank"], senders: ["bankofamerica.com", "ealerts.bankofamerica.com"], names: /bank of america/i, passwordHint: null },
-  { key: "discover", name: "Discover", country: "US", kinds: ["credit_card"], senders: ["discover.com"], names: /\bdiscover\b/i, passwordHint: null },
+  { key: "discover", name: "Discover", country: "US", kinds: ["credit_card"], senders: ["discover.com", "discovercard.com"], names: /\bdiscover\b/i, passwordHint: null },
   { key: "wellsfargo", name: "Wells Fargo", country: "US", kinds: ["credit_card", "bank"], senders: ["wellsfargo.com"], names: /wells\s*fargo/i, passwordHint: null },
   { key: "usbank", name: "U.S. Bank", country: "US", kinds: ["credit_card", "bank"], senders: ["usbank.com"], names: /\bu\.?\s?s\.? bank\b/i, passwordHint: null },
   { key: "pnc", name: "PNC Bank", country: "US", kinds: ["credit_card", "bank"], senders: ["pnc.com"], names: /\bpnc\b/i, passwordHint: null },
@@ -80,18 +80,24 @@ export function institutionFromText(text: string | null | undefined): Institutio
 /** Gmail rejects filters whose criteria run past ~1,500 characters; stay well under. */
 export const GMAIL_FILTER_MAX = 1500;
 
+/** Every known sender domain, US first, minus subdomains of listed parents (from:chase.com already matches alerts.chase.com). */
+export function gmailFilterSenders(): string[] {
+  const ordered = [...INSTITUTIONS.filter((i) => i.country === "US"), ...INSTITUTIONS.filter((i) => i.country !== "US")];
+  const all = [...new Set(ordered.flatMap((i) => i.senders))];
+  return all.filter((d) => !all.some((p) => p !== d && d.endsWith(`.${p}`)));
+}
+
+/**
+ * Words a statement, a "statement is ready" notice or a per-purchase alert
+ * carries. US banks word alerts as "transaction" / "purchase" / "charged" /
+ * "approved"; Indian ones as "debited" / "spent" / "txn".
+ */
+export const GMAIL_FILTER_WORDS = `(statement OR "e-statement" OR debited OR spent OR transaction OR purchase OR charged OR approved OR alert OR "txn")`;
+
 /**
  * Gmail search that catches statements and alert mails from every known
  * sender, US and India alike (people often hold cards in both countries).
- * US senders come first only for readability; Gmail ignores the order.
  */
 export function gmailFilterQuery(): string {
-  const ordered = [...INSTITUTIONS.filter((i) => i.country === "US"), ...INSTITUTIONS.filter((i) => i.country !== "US")];
-  const all = [...new Set(ordered.flatMap((i) => i.senders))];
-  // Gmail's from:chase.com already matches mail from any subdomain, so drop
-  // subdomains whose parent is listed (keeps the query short).
-  const domains = all.filter((d) => !all.some((p) => p !== d && d.endsWith(`.${p}`)));
-  // US banks word alerts as "transaction" / "purchase" / "charged"; Indian ones
-  // as "debited" / "spent" / "txn".
-  return `from:(${domains.join(" OR ")}) (statement OR "e-statement" OR debited OR spent OR transaction OR purchase OR charged OR "txn")`;
+  return `from:(${gmailFilterSenders().join(" OR ")}) ${GMAIL_FILTER_WORDS}`;
 }

@@ -1,5 +1,5 @@
 import { forwardingAddressFor } from "../lib/inbound.js";
-import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -13,6 +13,7 @@ import { env } from "../env.js";
 import { keyedLimiter } from "../lib/clientKey.js";
 import { BASE_CURRENCIES } from "../lib/currency.js";
 import { gmailFilterQuery } from "../lib/institutions.js";
+import { GMAIL_IMPORT_STEPS, gmailFilterXml, OUTLOOK_STEPS, outlookSenders } from "../lib/mailFilters.js";
 import { userView } from "../lib/users.js";
 import { billingSummary, requirePlus } from "../lib/billing/entitlements.js";
 import { cancelSubscriptionNow, stripeConfigured } from "../lib/billing/stripe.js";
@@ -74,6 +75,8 @@ async function loadUser(id: string): Promise<UserRow | undefined> {
   const [u] = await db.select().from(users).where(and(eq(users.id, id), isNull(users.deletedAt))).limit(1);
   return u;
 }
+
+const CONFIRMATION_TTL_MS = 24 * 3_600_000;
 
 export const GMAIL_STEPS = [
   "Open Gmail on a computer (the phone app can't set up forwarding).",
@@ -307,13 +310,16 @@ export async function meRoutes(fastify: FastifyInstance) {
     const rows = await db
       .select()
       .from(forwardingConfirmations)
-      .where(eq(forwardingConfirmations.userId, u.id))
+      // A confirm code is only useful for a day; older ones are hidden (kept for `forwardingConfirmed`).
+      .where(and(eq(forwardingConfirmations.userId, u.id), gt(forwardingConfirmations.createdAt, new Date(Date.now() - CONFIRMATION_TTL_MS))))
       .orderBy(desc(forwardingConfirmations.createdAt))
-      .limit(10);
+      .limit(5);
     return {
       address: forwardingAddress(u),
       gmailFilterQuery: gmailFilterQuery(),
       gmailSteps: GMAIL_STEPS,
+      gmailImportSteps: GMAIL_IMPORT_STEPS,
+      outlook: { steps: OUTLOOK_STEPS, senders: outlookSenders() },
       confirmations: rows.map((r) => ({
         id: r.id,
         provider: r.provider,
@@ -321,7 +327,19 @@ export async function meRoutes(fastify: FastifyInstance) {
         code: r.code,
         confirmUrl: r.confirmUrl,
         createdAt: r.createdAt.toISOString(),
+        expiresAt: new Date(r.createdAt.getTime() + CONFIRMATION_TTL_MS).toISOString(),
       })),
     };
+  });
+
+  // Gmail's filter import file, pre-filled with every known sender and the user's own address.
+  app.get("/setup/gmail-filter.xml", { preHandler: requireAuth }, async (req, reply) => {
+    const u = await loadUser(req.userId!);
+    if (!u) return reply.code(401).send({ error: "not_authenticated" });
+    return reply
+      .header("content-type", "application/xml; charset=utf-8")
+      .header("content-disposition", 'attachment; filename="mailFilters.xml"')
+      .header("cache-control", "private, no-store")
+      .send(gmailFilterXml(forwardingAddress(u)));
   });
 }

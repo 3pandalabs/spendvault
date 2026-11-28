@@ -99,12 +99,16 @@ export type ForwardingConfirmation = {
   code: string | null;
   confirmUrl: string | null;
   createdAt: string;
+  /** Shown for 24 h after Gmail sent it. */
+  expiresAt: string;
 };
 
 export type ForwardingSetup = {
   address: string;
   gmailFilterQuery: string;
   gmailSteps: string[];
+  gmailImportSteps: string[];
+  outlook: { steps: string[]; senders: string[] };
   confirmations: ForwardingConfirmation[];
 };
 
@@ -248,7 +252,8 @@ export type AlertKind =
   | "return_window"
   | "warranty"
   | "refund_missing"
-  | "trial_converted";
+  | "trial_converted"
+  | "statement_ready";
 
 export type Alert = {
   id: string;
