@@ -2,6 +2,7 @@
 
 import {
   Banknote,
+  Briefcase,
   Camera,
   FileUp,
   Inbox,
@@ -56,6 +57,10 @@ const ACCOUNT: NavItem[] = [
 // Phones: four tabs + More (Inbox, Net worth, Setup, Settings live in the sheet).
 const TABS = [MAIN[0], MAIN[1], MAIN[2], MAIN[4]];
 const MORE = [MAIN[3], MAIN[5], ...ACCOUNT];
+
+// Business mode (0006): shown when the user runs a business or has accountant access to one.
+const BUSINESS: NavItem = { href: "/business", label: "Business", icon: Briefcase };
+const showBusiness = (me: Me | undefined) => Boolean(me && (me.businessMode || (me.accountantClients ?? 0) > 0));
 
 const match = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 const isActive = (pathname: string, item: NavItem) => [item.href, ...(item.also ?? [])].some((h) => match(pathname, h));
@@ -113,7 +118,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Loading />
         )}
       </main>
-      <TabBar />
+      <TabBar me={me.data} />
       {addOpen ? <QuickAdd onClose={() => setAddOpen(false)} /> : null}
     </div>
   );
@@ -163,7 +168,7 @@ function Sidebar({ me, onAdd }: { me: Me | undefined; onAdd: () => void }) {
         <Plus className="size-4" /> Add receipt, cash or statement
       </button>
       <nav aria-label="Main" className="mt-6 flex flex-col gap-1">
-        {MAIN.map((item) => (
+        {(showBusiness(me) ? [...MAIN, BUSINESS] : MAIN).map((item) => (
           <NavLink key={item.href} item={item} pathname={pathname} />
         ))}
       </nav>
@@ -207,11 +212,12 @@ function TopBar({ onAdd }: { onAdd: () => void }) {
   );
 }
 
-function TabBar() {
+function TabBar({ me }: { me: Me | undefined }) {
   const pathname = usePathname();
   const signOut = useSignOut();
   const [moreOpen, setMoreOpen] = useState(false);
-  const moreActive = MORE.some((l) => isActive(pathname, l));
+  const more = showBusiness(me) ? [BUSINESS, ...MORE] : MORE;
+  const moreActive = more.some((l) => isActive(pathname, l));
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -228,7 +234,7 @@ function TabBar() {
       {moreOpen ? (
         <Sheet title="More" onClose={() => setMoreOpen(false)}>
           <nav className="flex flex-col gap-1">
-            {MORE.map((item) => (
+            {more.map((item) => (
               <NavLink key={item.href} item={item} pathname={pathname} onClick={() => setMoreOpen(false)} />
             ))}
             <button onClick={signOut} className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-zinc-400 hover:bg-white/5">

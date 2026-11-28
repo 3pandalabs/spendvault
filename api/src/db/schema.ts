@@ -8,6 +8,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -59,6 +60,9 @@ export const users = pgTable("users", {
   budgetRolloverUnspent: boolean("budget_rollover_unspent").notNull().default(false),
   budgetRolloverOverspend: boolean("budget_rollover_overspend").notNull().default(false),
   budgetRolloverSince: text("budget_rollover_since"),
+  // 0006: business mode ("I run a business") + optional business name.
+  businessMode: boolean("business_mode").notNull().default(false),
+  businessName: text("business_name"),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
@@ -198,6 +202,11 @@ export const transactions = pgTable(
     // 0003: user tags (incl. tax tags, lib/tax.ts) and a free-text note.
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     note: text("note"),
+    // 0006 business mode: business | personal | split | null (unmarked); pct 1..99 for split;
+    // schedule_c_line = override key (lib/business/scheduleC.ts) or 'none'.
+    bizUse: text("biz_use"),
+    bizPct: smallint("biz_pct"),
+    scheduleCLine: text("schedule_c_line"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -504,4 +513,39 @@ export const calculatorScenarios = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("calculator_scenarios_user_calc").on(t.userId, t.calculator)],
+);
+
+// ---------------------------------------------------------------- business mode (0006)
+
+// "Merchant X is business / personal / N% business", applied at read time (a transaction's own marker wins).
+export const businessRules = pgTable(
+  "business_rules",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    merchant: text("merchant").notNull(), // lowercase normalized merchant (ruleKey)
+    bizUse: text("biz_use").notNull(),
+    bizPct: smallint("biz_pct"),
+    scheduleCLine: text("schedule_c_line"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("business_rules_user_merchant").on(t.userId, t.merchant)],
+);
+
+// Read-only accountant access to an owner's business-marked data (lib/business/access.ts).
+export const accountantGrants = pgTable(
+  "accountant_grants",
+  {
+    id: id(),
+    ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    email: text("email").notNull(), // lowercase
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    accountantUserId: uuid("accountant_user_id").references(() => users.id, { onDelete: "cascade" }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastAccessAt: timestamp("last_access_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("accountant_grants_owner").on(t.ownerId), uniqueIndex("accountant_grants_token").on(t.tokenHash)],
 );

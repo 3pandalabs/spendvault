@@ -17,6 +17,8 @@ export function userView(u: UserRow) {
     timezone: u.timezone ?? null,
     digestWeekly: u.digestWeekly,
     digestMonthly: u.digestMonthly,
+    businessMode: u.businessMode,
+    businessName: u.businessName ?? null,
     createdAt: u.createdAt.toISOString(),
   };
 }

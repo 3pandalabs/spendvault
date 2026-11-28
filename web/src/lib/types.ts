@@ -44,6 +44,9 @@ export type User = {
   timezone?: string | null;
   digestWeekly?: boolean;
   digestMonthly?: boolean;
+  /** 0006 business mode ("I run a business"). */
+  businessMode?: boolean;
+  businessName?: string | null;
   createdAt: string;
 };
 
@@ -59,10 +62,12 @@ export type Me = User & {
   /** Effective plan: always "plus" while billing is off. */
   plan?: Plan;
   billing?: BillingState;
+  /** Businesses that shared read-only accountant access with this user. */
+  accountantClients?: number;
 };
 
 export type Plan = "free" | "plus";
-export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker";
+export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business";
 export type BillingState = {
   enabled: boolean;
   status: string | null;
@@ -90,6 +95,8 @@ export type MePatch = {
   timezone?: string | null;
   digestWeekly?: boolean;
   digestMonthly?: boolean;
+  businessMode?: boolean;
+  businessName?: string | null;
 };
 
 export type ForwardingConfirmation = {
@@ -210,6 +217,12 @@ export type Transaction = {
   hasSplit?: boolean;
   /** Household view only: whose transaction this is. */
   ownerId?: string;
+  /** Business mode (effective: own marker, else a business rule). */
+  bizUse?: BizUse | null;
+  bizPct?: number | null;
+  bizByRule?: boolean;
+  scheduleCLine?: ScheduleCLineKey | null;
+  scheduleCLineOverride?: ScheduleCLineKey | "none" | null;
 };
 
 export type SplitPart = { category: CategoryKey; amount: number };
@@ -231,6 +244,7 @@ export type TransactionFilter = {
   documentId?: string;
   scope?: "me" | "household";
   member?: string;
+  biz?: BizFilter | "";
   limit?: number;
   cursor?: string | null;
 };
@@ -613,3 +627,96 @@ export const TAX_TAGS = [
   { tag: "business", label: "Business" },
   { tag: "hsa-fsa", label: "HSA/FSA eligible" },
 ] as const;
+
+// ---- business mode (0006) ----
+
+export type BizUse = "business" | "personal" | "split";
+export type BizFilter = "business" | "personal" | "split" | "unmarked";
+export type ScheduleCLineKey =
+  | "advertising" | "car_truck" | "commissions" | "contract_labor" | "insurance" | "interest" | "legal_professional" | "office"
+  | "rent" | "repairs" | "supplies" | "taxes_licenses" | "travel" | "meals" | "utilities" | "other";
+
+export type ScheduleCLineInfo = { key: ScheduleCLineKey; line: string; label: string; deductiblePct: number };
+export type BusinessLines = { lines: ScheduleCLineInfo[]; defaults: Record<string, ScheduleCLineKey | null>; note: string };
+
+export type BusinessProfile = {
+  ownerId: string;
+  businessName: string;
+  ownerName: string;
+  businessMode: boolean;
+  currency: Currency;
+  viewer: "owner" | "accountant";
+  readOnly: boolean;
+};
+
+export type BizTransaction = {
+  id: string;
+  postedOn: string;
+  merchant: string;
+  descriptionRaw: string;
+  amount: number;
+  direction: Direction;
+  category: CategoryKey;
+  currency: string;
+  sourceKind: string;
+  bizUse: BizUse | null;
+  bizPct: number | null;
+  bizByRule: boolean;
+  scheduleCLine: ScheduleCLineKey | null;
+  businessAmount: number | null;
+  receiptId: string | null;
+  note: string | null;
+  tags: string[];
+  hasSplit: boolean;
+};
+
+export type BusinessSummary = {
+  from: string;
+  to: string;
+  currency: Currency;
+  business: number;
+  personal: number | null;
+  unmarked: number | null;
+  businessCount: number;
+  personalCount: number | null;
+  unmarkedCount: number | null;
+  businessIncome: number;
+};
+
+export type ScheduleC = {
+  year: number;
+  currency: Currency;
+  businessName: string;
+  lines: Array<ScheduleCLineInfo & { amount: number; deductible: number; count: number }>;
+  totalExpenses: number;
+  totalDeductible: number;
+  grossReceipts: number;
+  unmapped: { amount: number; count: number };
+  transactionCount: number;
+  unmarkedCount: number | null;
+  note: string;
+};
+
+export type BusinessRule = { id: string; merchant: string; use: BizUse; pct: number | null; scheduleCLine: ScheduleCLineKey | "none" | null; createdAt: string };
+
+export type AccountantGrant = {
+  id: string;
+  email: string;
+  status: "pending" | "expired" | "active" | "revoked";
+  accountantName: string | null;
+  invitedAt: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  lastAccessAt: string | null;
+};
+
+export type AccountantClient = { ownerId: string; grantId: string; businessName: string; ownerName: string; since: string };
+
+export type AccountantInvitePreview = {
+  valid: boolean;
+  code: null | "invalid_or_expired_token" | "wrong_account" | "cannot_accept_own_invite";
+  businessName: string | null;
+  ownerName: string | null;
+  email: string | null;
+};

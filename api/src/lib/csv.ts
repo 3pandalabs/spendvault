@@ -15,8 +15,13 @@ export function csvCell(v: Cell): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** Header row + rows, CRLF line endings, UTF-8 BOM so Excel reads ₹ and accents. */
-export function toCsv(headers: readonly string[], rows: ReadonlyArray<readonly Cell[]>): string {
+const BOM = "﻿";
+
+/**
+ * Header row + rows, CRLF line endings, UTF-8 BOM so Excel reads ₹ and accents
+ * (`bom: false` for importers that read the header literally, e.g. QuickBooks).
+ */
+export function toCsv(headers: readonly string[], rows: ReadonlyArray<readonly Cell[]>, opts: { bom?: boolean } = {}): string {
   const lines = [headers.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))];
-  return `﻿${lines.join("\r\n")}\r\n`;
+  return `${opts.bom === false ? "" : BOM}${lines.join("\r\n")}\r\n`;
 }

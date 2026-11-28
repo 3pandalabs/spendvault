@@ -16,6 +16,7 @@ const WHAT: Record<PlusFeature, string> = {
   unlimited_goals: "More than 1 savings goal",
   tax_export: "The tax CSV",
   price_tracker: "The item price tracker",
+  business: "Business mode",
 };
 
 /** "This is part of SpendVault Plus" with a link to the Plan page. */

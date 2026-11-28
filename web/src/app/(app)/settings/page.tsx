@@ -12,6 +12,7 @@ import { addCategoryRule, ApiError, clearTokens, deleteCategoryRule, deleteMe, d
 import { CATEGORY_KEYS, categoryColor, categoryLabel } from "@/lib/categories";
 import { useAction, useAsync } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
+import { BusinessSettings } from "@/components/business";
 import { TAX_TAGS, type CategoryKey, type Currency, type MePatch } from "@/lib/types";
 
 function browserZone(): string | null {
@@ -84,6 +85,8 @@ export default function SettingsPage() {
             <span className="block text-xs">Set from this browser. It decides &quot;today&quot; for due dates, return windows and summary emails.</span>
           </p>
         </Panel>
+
+        <BusinessSettings />
 
         <Panel>
           <PanelTitle>Preferences</PanelTitle>

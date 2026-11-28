@@ -52,6 +52,17 @@ import type {
   TransactionDetail,
   TransactionFilter,
   WhatsappLink,
+  AccountantClient,
+  AccountantGrant,
+  AccountantInvitePreview,
+  BizTransaction,
+  BizUse,
+  BusinessLines,
+  BusinessProfile,
+  BusinessRule,
+  BusinessSummary,
+  ScheduleC,
+  ScheduleCLineKey,
 } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
@@ -103,6 +114,13 @@ const MESSAGE_COPY: Record<string, string> = {
   not_manual: "Only transactions you added by hand can be edited or deleted here.",
   merchant_required: "Add where you spent it.",
   invalid_date: "Pick a real date, up to today.",
+  accountant_read_only: "You have read-only access to this business.",
+  accountant_route_not_allowed: "That isn't part of the business records you were given access to.",
+  already_has_access: "That accountant already has access.",
+  too_many_accountants: "You can give up to 5 people accountant access.",
+  cannot_accept_own_invite: "That's your own invite. Send it to your accountant's email.",
+  invalid_range: "The start date has to be before the end date.",
+  range_too_long: "Pick a range of up to 3 years.",
 };
 
 /** The API said this needs SpendVault Plus (HTTP 402). */
@@ -211,13 +229,15 @@ async function toError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, body?.error ?? "request_failed", body?.code ?? body?.error);
 }
 
-type Opts = { method?: string; body?: unknown; form?: FormData; auth?: boolean };
+/** `client` = an owner id: read their business data as their accountant (X-SpendVault-Client, GET only). */
+type Opts = { method?: string; body?: unknown; form?: FormData; auth?: boolean; client?: string | null };
 
-async function call<T>(path: string, { method = "GET", body, form, auth = true }: Opts = {}): Promise<T> {
+async function call<T>(path: string, { method = "GET", body, form, auth = true, client }: Opts = {}): Promise<T> {
   const send = (token: string | null) =>
     fetch(`${API_URL}${path}`, {
       method,
       headers: {
+        ...(client ? { "x-spendvault-client": client } : {}),
         // Only when there IS a JSON body: Fastify rejects a declared-JSON empty
         // body (FST_ERR_CTP_EMPTY_JSON_BODY). FormData sets its own boundary.
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
@@ -353,9 +373,10 @@ export const rematchReceipts = () => call<{ matched: number }>("/receipts/rematc
 export const deleteReceipt = (id: string) => call<void>(`/receipts/${enc(id)}`, { method: "DELETE" });
 
 /** The decrypted receipt image as a blob (bearer-authenticated, so no plain <img src>). */
-export async function fetchReceiptImage(id: string): Promise<Blob> {
+export async function fetchReceiptImage(id: string, client?: string | null): Promise<Blob> {
+  const path = client !== undefined ? `/business/receipts/${enc(id)}/image` : `/receipts/${enc(id)}/image`;
   const send = (token: string | null) =>
-    fetch(`${API_URL}/receipts/${enc(id)}/image`, { headers: token ? { authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+    fetch(`${API_URL}${path}`, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(client ? { "x-spendvault-client": client } : {}) }, cache: "no-store" });
   let res = await send(getTokens().access);
   if (res.status === 401) {
     const fresh = await refreshTokens();
@@ -402,8 +423,9 @@ export const joinHousehold = (token: string) => call<{ household: Household }>("
 export const leaveHousehold = () => call<void>("/household/members/me", { method: "DELETE" });
 
 /** Downloads a bearer-authenticated file (CSV export) via a temporary blob link. */
-export async function downloadAuthed(path: string, filename: string): Promise<void> {
-  const send = (token: string | null) => fetch(`${API_URL}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+export async function downloadAuthed(path: string, filename: string, client?: string | null): Promise<void> {
+  const send = (token: string | null) =>
+    fetch(`${API_URL}${path}`, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(client ? { "x-spendvault-client": client } : {}) }, cache: "no-store" });
   let res = await send(getTokens().access);
   if (res.status === 401) {
     const fresh = await refreshTokens();
@@ -456,3 +478,32 @@ export const deleteScenario = (calculator: CalculatorKey) => call<void>(`/calcul
 
 export const linkWhatsapp = () => call<WhatsappLink>("/whatsapp/link", { method: "POST" });
 export const unlinkWhatsapp = () => call<void>("/whatsapp/link", { method: "DELETE" });
+
+// ---- business mode (0006) ----
+// `client` (an owner id) = read that business as their accountant; null/undefined = your own.
+
+type Range = { year?: number; from?: string; to?: string };
+export const getBusinessProfile = (client?: string | null) => call<BusinessProfile>("/business/profile", { client });
+export const getBusinessLines = (client?: string | null) => call<BusinessLines>("/business/lines", { client });
+export const listBusinessTransactions = (p: Range & { use?: "business" | "personal" | "split" | "unmarked" | "all"; q?: string; limit?: number; cursor?: string | null }, client?: string | null) =>
+  call<{ from: string; to: string; items: BizTransaction[]; nextCursor: string | null }>(`/business/transactions${qs(p)}`, { client });
+export const getBusinessSummary = (p: Range & { month?: string }, client?: string | null) => call<BusinessSummary>(`/business/summary${qs(p)}`, { client });
+export const getScheduleC = (year: number, client?: string | null) => call<ScheduleC>(`/business/schedule-c${qs({ year })}`, { client });
+export const getBusinessReceipt = (id: string, client?: string | null) => call<ReceiptDetail>(`/business/receipts/${enc(id)}`, { client });
+export const downloadBusinessExport = (kind: "quickbooks" | "xero" | "accountant", p: Range & { businessOnly?: boolean }, client?: string | null) => {
+  const tag = p.year ? String(p.year) : `${p.from ?? ""}_${p.to ?? ""}`;
+  return downloadAuthed(`/business/export/${kind}.csv${qs(p)}`, `spendvault-${kind}-${tag}.csv`, client);
+};
+export const markTransactions = (b: { ids: string[]; use?: BizUse | null; pct?: number; scheduleCLine?: ScheduleCLineKey | "none" | null }) =>
+  call<{ updated: number }>("/business/transactions/mark", { method: "PUT", body: b });
+export const listBusinessRules = () => call<{ items: BusinessRule[] }>("/business/rules");
+export const addBusinessRule = (b: { merchant: string; use: BizUse; pct?: number; scheduleCLine?: ScheduleCLineKey | "none" | null }) =>
+  call<{ rule: BusinessRule; matched: number }>("/business/rules", { method: "POST", body: b });
+export const deleteBusinessRule = (id: string) => call<void>(`/business/rules/${enc(id)}`, { method: "DELETE" });
+export const listAccountants = () => call<{ items: AccountantGrant[] }>("/business/accountants");
+export const inviteAccountant = (email: string) => call<{ emailed: boolean; items: AccountantGrant[] }>("/business/accountants", { method: "POST", body: { email } });
+export const revokeAccountant = (id: string) => call<void>(`/business/accountants/${enc(id)}`, { method: "DELETE" });
+export const listClients = () => call<{ items: AccountantClient[] }>("/accountant/clients");
+export const leaveClient = (ownerId: string) => call<void>(`/accountant/clients/${enc(ownerId)}`, { method: "DELETE" });
+export const previewAccountantInvite = (token: string) => call<AccountantInvitePreview>(`/accountant/join${qs({ token })}`);
+export const acceptAccountantInvite = (token: string) => call<{ ownerId: string; clients: AccountantClient[] }>("/accountant/join", { method: "POST", body: { token } });
