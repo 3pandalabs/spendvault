@@ -1,6 +1,7 @@
 // CSV / XLSX / HTML-table "xls" statement parsing. Pure module (no env/db).
 import { parse as parseCsv } from "csv-parse/sync";
 import ExcelJS from "exceljs";
+import { parsePresetRows } from "./presets.js";
 import { findLast4, inferDateOrder, parseDate, parseLooseAmount } from "./text.js";
 import type { AccountKind, DateOrder, ParsedTxn, ParseResult } from "./types.js";
 
@@ -149,7 +150,11 @@ export function parseCsvBuffer(buf: Buffer, opts: TableOptions = {}): ParseResul
   if (/<table/i.test(text.slice(0, 20000))) return parseTable(htmlRows(text), opts);
   let best: ParseResult | null = null;
   for (const d of [",", "\t", ";", "|"]) {
-    const r = parseTable(csvRows(text, d), opts);
+    const rows = csvRows(text, d);
+    // Another budgeting app's export (Mint, YNAB, Monarch, Copilot, Rocket Money).
+    const preset = parsePresetRows(rows, { homeCountry: opts.country ?? opts.homeCountry });
+    if (preset) return preset;
+    const r = parseTable(rows, opts);
     if (!best || r.txns.length > best.txns.length) best = r;
     if (r.txns.length) break;
   }

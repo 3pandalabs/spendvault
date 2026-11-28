@@ -274,6 +274,8 @@ export const updateMe = (b: MePatch) => call<Me>("/me", { method: "PATCH", body:
 export const deleteMe = (password: string) => call<void>("/me", { method: "DELETE", body: { password } });
 export const exportMe = () => call<ExportData>("/me/export");
 export const getForwarding = () => call<ForwardingSetup>("/setup/forwarding");
+/** Gmail's filter import file, pre-filled with the user's own address. */
+export const downloadGmailFilter = () => downloadAuthed("/setup/gmail-filter.xml", "mailFilters.xml");
 
 // ---- passwords / institutions ----
 

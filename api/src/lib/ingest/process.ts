@@ -25,6 +25,9 @@ import { extractPdfText } from "./pdf.js";
 import { fingerprints, reconcile } from "./reconcile.js";
 import { parseStatementText } from "./statement.js";
 import { parseCsvBuffer, parseXlsBuffer, parseXlsxBuffer, UnsupportedFormatError } from "./tabular.js";
+import { looksLikeOfx, looksLikeQif, parseOfxBuffer, parseQifBuffer } from "./ofx.js";
+import { categoryFromHint } from "./presets.js";
+import { ALERT_MATCH_DAYS, pickAlertMatch, type MatchCandidate } from "./alertMatch.js";
 import type { ParseResult } from "./types.js";
 // Manual cash rows (source_kind 'manual') are in neither list: superseding never touches them.
 import { COVERING_KINDS, SUPERSEDABLE_KINDS } from "../manualTxn.js";
@@ -87,8 +90,25 @@ type Extracted = { result: ParseResult; inst: Institution | undefined; usedPassw
 async function extract(doc: DocRow, buf: Buffer, opts: ProcessOptions, homeCountry: "IN" | "US"): Promise<Extracted> {
   let inst = institutionByKey(doc.institution);
   const table = () => ({ country: inst?.country, kinds: inst?.kinds, homeCountry });
-  const type = fileTypeOf(doc.mimeType, doc.filename, buf.subarray(0, 8));
+  let type = fileTypeOf(doc.mimeType, doc.filename, buf.subarray(0, 8));
+  // A Quicken/Money download saved as .txt/.csv (or mislabelled) is still OFX/QIF.
+  if (type === "text" || type === "csv") {
+    const head = buf.subarray(0, 4000).toString("utf8");
+    if (looksLikeOfx(head)) type = "ofx";
+    else if (looksLikeQif(head)) type = "qif";
+  }
   switch (type) {
+    case "ofx": {
+      const result = parseOfxBuffer(buf);
+      inst ??= institutionFromText(result.institutionName ?? undefined);
+      if (!result.txns.length) throw new UserFacingError("No transactions found in this OFX/QFX file.");
+      return { result, inst, usedPassword: null };
+    }
+    case "qif": {
+      const result = parseQifBuffer(buf, { homeCountry });
+      if (!result.txns.length) throw new UserFacingError("No transactions found in this QIF file.");
+      return { result, inst, usedPassword: null };
+    }
     case "pdf": {
       const candidates = await passwordCandidates(doc.userId, doc.institution, opts.password);
       const pdf = await extractPdfText(buf, candidates.map((c) => c.secret));
@@ -140,7 +160,13 @@ async function categorizeAll(userId: string, result: ParseResult) {
   const rules = await db.select({ merchant: categoryRules.merchant, category: categoryRules.category }).from(categoryRules).where(eq(categoryRules.userId, userId));
   const map = new Map<string, Category>();
   for (const r of rules) if (isCategory(r.category)) map.set(r.merchant.toLowerCase(), r.category);
-  const cats = result.txns.map((t) => categorize(t.description, t.direction, map));
+  const cats = result.txns.map((t) => {
+    const c = categorize(t.description, t.direction, map);
+    if (c.matched) return c;
+    // Another app's category (Mint/YNAB/QIF...) beats a guess, never a user rule or our merchant rules.
+    const hinted = categoryFromHint(t.categoryHint);
+    return hinted ? { ...c, category: hinted, matched: true } : c;
+  });
   const client = llm();
   const unmatched = cats.map((c, i) => ({ c, i })).filter((x) => !x.c.matched);
   if (client && unmatched.length) {
@@ -173,30 +199,35 @@ const ACCOUNT_MATCH = (alias: string, accountId: string | null, institution: str
 
 const kindList = (kinds: readonly string[]) => sql.join(kinds.map((k) => sql`${k}`), sql`, `);
 
-async function supersedeAlertFor(tx: DbOrTx, userId: string, stmt: { id: string; amount: string; direction: string; postedOn: string }, accountId: string | null, institution: string, last4: string) {
-  await tx.execute(sql`
-    UPDATE transactions SET superseded_by = ${stmt.id}
-    WHERE id = (
-      SELECT t.id FROM transactions t LEFT JOIN accounts a ON a.id = t.account_id
-      WHERE t.user_id = ${userId} AND t.source_kind IN (${kindList(SUPERSEDABLE_KINDS)}) AND t.superseded_by IS NULL
-        AND t.amount = ${stmt.amount}::numeric AND t.direction = ${stmt.direction}
-        AND t.posted_on BETWEEN ${stmt.postedOn}::date - 3 AND ${stmt.postedOn}::date + 3
-        AND ${ACCOUNT_MATCH("t", accountId, institution, last4)}
-      ORDER BY abs(t.posted_on - ${stmt.postedOn}::date), t.created_at
-      LIMIT 1 FOR UPDATE OF t SKIP LOCKED)`);
+type Side = { amount: string; direction: string; postedOn: string; description: string; merchant: string };
+
+/** Rows of `kinds` that could be the same purchase as `t` (amount, direction, ±ALERT_MATCH_DAYS, compatible account). */
+async function matchCandidates(tx: DbOrTx, userId: string, kinds: readonly string[], t: Side, accountId: string | null, institution: string, last4: string, uncoveredOnly: boolean, lock: boolean) {
+  const res = await tx.execute<{ id: string; posted_on: string; description_raw: string; merchant: string; last4: string | null }>(sql`
+    SELECT x.id, x.posted_on::text AS posted_on, x.description_raw, x.merchant, a.last4
+    FROM transactions x LEFT JOIN accounts a ON a.id = x.account_id
+    WHERE x.user_id = ${userId} AND x.source_kind IN (${kindList(kinds)}) AND x.superseded_by IS NULL
+      AND x.amount = ${t.amount}::numeric AND x.direction = ${t.direction}
+      AND x.posted_on BETWEEN ${t.postedOn}::date - ${ALERT_MATCH_DAYS}::int AND ${t.postedOn}::date + ${ALERT_MATCH_DAYS}::int
+      AND ${ACCOUNT_MATCH("x", accountId, institution, last4)}
+      ${uncoveredOnly ? sql`AND NOT EXISTS (SELECT 1 FROM transactions y WHERE y.user_id = ${userId} AND y.superseded_by = x.id)` : sql``}
+    ORDER BY abs(x.posted_on - ${t.postedOn}::date), x.created_at
+    LIMIT 10
+    ${lock ? sql`FOR UPDATE OF x SKIP LOCKED` : sql``}`);
+  return res.rows.map((r): MatchCandidate => ({ id: r.id, postedOn: r.posted_on, description: r.description_raw, merchant: r.merchant, last4: r.last4 || null }));
 }
 
-async function coveringStatementTxn(tx: DbOrTx, userId: string, t: { amount: string; direction: string; postedOn: string }, accountId: string | null, institution: string, last4: string): Promise<string | null> {
-  const res = await tx.execute<{ id: string }>(sql`
-    SELECT s.id FROM transactions s LEFT JOIN accounts a ON a.id = s.account_id
-    WHERE s.user_id = ${userId} AND s.source_kind IN (${kindList(COVERING_KINDS)}) AND s.superseded_by IS NULL
-      AND s.amount = ${t.amount}::numeric AND s.direction = ${t.direction}
-      AND s.posted_on BETWEEN ${t.postedOn}::date - 3 AND ${t.postedOn}::date + 3
-      AND ${ACCOUNT_MATCH("s", accountId, institution, last4)}
-      AND NOT EXISTS (SELECT 1 FROM transactions x WHERE x.user_id = ${userId} AND x.superseded_by = s.id)
-    ORDER BY abs(s.posted_on - ${t.postedOn}::date)
-    LIMIT 1`);
-  return res.rows[0]?.id ?? null;
+/** A new statement line replaces the purchase-alert row for the same purchase (lib/ingest/alertMatch.ts). */
+async function supersedeAlertFor(tx: DbOrTx, userId: string, stmt: Side & { id: string }, accountId: string | null, institution: string, last4: string) {
+  const cands = await matchCandidates(tx, userId, SUPERSEDABLE_KINDS, stmt, accountId, institution, last4, false, true);
+  const hit = pickAlertMatch({ postedOn: stmt.postedOn, description: stmt.description, merchant: stmt.merchant, last4: last4 || null }, cands);
+  if (hit) await tx.execute(sql`UPDATE transactions SET superseded_by = ${stmt.id} WHERE id = ${hit} AND user_id = ${userId}`);
+}
+
+/** A new alert row arriving after its statement line is born superseded. */
+async function coveringStatementTxn(tx: DbOrTx, userId: string, t: Side, accountId: string | null, institution: string, last4: string): Promise<string | null> {
+  const cands = await matchCandidates(tx, userId, COVERING_KINDS, t, accountId, institution, last4, true, false);
+  return pickAlertMatch({ postedOn: t.postedOn, description: t.description, merchant: t.merchant, last4: last4 || null }, cands);
 }
 
 type Outcome = { txnCount: number; parsedCount: number; institution: string | null };
@@ -228,14 +259,15 @@ async function persist(doc: DocRow, ex: Extracted, user: typeof users.$inferSele
       for (let j = 0; j < slice.length; j++) {
         const t = slice[j];
         const amount = toDbAmount(t.amount);
-        const supersededBy = isAlert ? await coveringStatementTxn(tx, doc.userId, { amount, direction: t.direction, postedOn: t.postedOn }, accountId, institution, last4) : null;
+        const merchant = cats[i + j].merchant.slice(0, 80) || "Unknown";
+        const supersededBy = isAlert ? await coveringStatementTxn(tx, doc.userId, { amount, direction: t.direction, postedOn: t.postedOn, description: t.description, merchant }, accountId, institution, last4) : null;
         values.push({
           userId: doc.userId,
           accountId,
           documentId: doc.id,
           postedOn: t.postedOn,
           descriptionRaw: t.description,
-          merchant: cats[i + j].merchant.slice(0, 80) || "Unknown",
+          merchant,
           category: cats[i + j].category,
           amount,
           direction: t.direction,
@@ -249,7 +281,7 @@ async function persist(doc: DocRow, ex: Extracted, user: typeof users.$inferSele
         .insert(transactions)
         .values(values)
         .onConflictDoNothing({ target: [transactions.userId, transactions.fingerprint] })
-        .returning({ id: transactions.id, amount: transactions.amount, direction: transactions.direction, postedOn: transactions.postedOn });
+        .returning({ id: transactions.id, amount: transactions.amount, direction: transactions.direction, postedOn: transactions.postedOn, description: transactions.descriptionRaw, merchant: transactions.merchant });
       if (!isAlert) {
         for (const s of inserted) await supersedeAlertFor(tx, doc.userId, s, accountId, institution, last4);
       }

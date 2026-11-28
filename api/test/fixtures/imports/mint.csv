@@ -1,0 +1,6 @@
+"Date","Description","Original Description","Amount","Transaction Type","Category","Account Name","Labels","Notes"
+"11/03/2026","Trader Joe's","TRADER JOES #000 BROOKLYN NY","42.17","debit","Groceries","Example Checking","",""
+"11/05/2026","Netflix","NETFLIX.COM","15.99","debit","Movies & DVDs","Example Card","",""
+"11/15/2026","Acme Corp","ACME CORP PAYROLL","2500.00","credit","Paycheck","Example Checking","",""
+"11/16/2026","Example Card","EXAMPLE CARD AUTOPAY","300.00","debit","Credit Card Payment","Example Checking","",""
+"11/18/2026","Corner Bistro","CORNER BISTRO NYC","38.00","debit","Restaurants","Example Card","",""

@@ -10,6 +10,10 @@ export type ParsedTxn = {
   description: string;
   amount: number; // > 0, major units
   direction: Direction;
+  /** Bank-issued id (OFX FITID): the dedupe key when present. */
+  externalId?: string | null;
+  /** Category from the source app (Mint, YNAB, QIF "L" line...), mapped by `categoryFromHint`. */
+  categoryHint?: string | null;
 };
 
 export type ParseResult = {

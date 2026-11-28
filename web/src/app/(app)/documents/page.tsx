@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Download, FileText, KeyRound, Mail, RotateCw, Trash2 } from "lucide-react";
+import { CheckCircle2, Download, FileText, FileWarning, KeyRound, Mail, RotateCw, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { ReconciledBadge, SOURCE_META } from "@/components/bits";
@@ -10,7 +10,7 @@ import { UploadZone } from "@/components/UploadZone";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { deleteDocument, errorMessage, listDocuments, retryDocument } from "@/lib/api";
+import { deleteDocument, dismissAlert, errorMessage, listAlerts, listDocuments, retryDocument } from "@/lib/api";
 import { fmtBytes, fmtDate, fmtTimestamp, money } from "@/lib/format";
 import { useAsync, usePoll } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
@@ -133,6 +133,8 @@ export default function DocumentsPage() {
         </div>
       </div>
 
+      <StatementReadyNotices />
+
       <div className="mt-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-semibold">
@@ -194,6 +196,39 @@ export default function DocumentsPage() {
         )}
       </div>
     </>
+  );
+}
+
+/** Banks that emailed "your statement is ready" without the file (alerts of kind statement_ready). */
+function StatementReadyNotices() {
+  const alerts = useAsync(() => listAlerts({ limit: 50 }), "alerts:statement_ready");
+  const [hidden, setHidden] = useState<string[]>([]);
+  const items = (alerts.data?.items ?? []).filter((a) => a.kind === "statement_ready" && !a.dismissedAt && !hidden.includes(a.id));
+  if (!items.length) return null;
+  return (
+    <ul className="mt-4 space-y-2" aria-label="Statements waiting for upload">
+      {items.map((a) => (
+        <li key={a.id} className="flex items-start gap-3 rounded-xl border border-sky-400/25 bg-sky-400/[0.07] p-3">
+          <FileWarning className="mt-0.5 size-4 shrink-0 text-sky-300" aria-hidden />
+          <div className="min-w-0 flex-1 text-sm">
+            <p className="font-medium text-sky-100">{a.title}; upload the PDF</p>
+            <p className="text-sky-100/70">{a.body}</p>
+            <p className="mt-1 text-xs text-fg-muted">Use the upload box above (PDF, CSV or OFX/QFX). {fmtTimestamp(a.createdAt)}</p>
+          </div>
+          <button
+            type="button"
+            className="rounded-md p-1 text-fg-muted hover:bg-white/10 hover:text-zinc-100"
+            aria-label="Dismiss"
+            onClick={() => {
+              setHidden((h) => [...h, a.id]);
+              dismissAlert(a.id).catch(() => undefined);
+            }}
+          >
+            <X className="size-4" />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

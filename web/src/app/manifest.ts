@@ -34,6 +34,11 @@ export default function manifest(): MetadataRoute.Manifest {
               ".xlsx",
               ".xls",
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              // Quicken / Money downloads.
+              ".ofx",
+              ".qfx",
+              ".qif",
+              "application/x-ofx",
               // Receipt photos / screenshots.
               "image/jpeg",
               "image/png",

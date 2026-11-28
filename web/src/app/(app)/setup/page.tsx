@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import {
   addPassword,
   deletePassword,
+  downloadGmailFilter,
   errorMessage,
   getForwarding,
   linkWhatsapp,
@@ -239,7 +240,8 @@ function StatementsCard() {
         </div>
         <div className="space-y-3 text-sm">
           <p className="text-fg-muted">
-            PDF statements work too, and so do Excel exports. Pick a date range that covers the months you want; up to 10 files at a time.
+            PDF statements work too, and so do Excel exports and Quicken/Money downloads (OFX, QFX, QIF). Moving from Mint, YNAB, Monarch, Copilot
+            or Rocket Money? Upload their CSV export as is; we read their columns and keep their categories. Pick a date range that covers the months you want; up to 10 files at a time.
           </p>
           <p className="text-fg-muted">Indian banks: download the e-statement PDF from net banking. Save its password below once.</p>
           <Link href="/documents">
@@ -351,8 +353,11 @@ function ForwardingCard() {
 
           {f.confirmations.length > 0 ? (
             <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-4">
-              <p className="text-sm font-medium text-amber-200">Gmail sent a confirmation code</p>
-              <p className="text-sm text-amber-200/80">Paste it into Gmail&apos;s forwarding settings, or open the confirm link.</p>
+              <p className="text-base font-semibold text-amber-100">Confirm Gmail forwarding</p>
+              <p className="text-sm text-amber-200/80">
+                Gmail emailed this code to your SpendVault address. Paste it into Gmail&apos;s forwarding settings, or open Google&apos;s confirm link
+                yourself. SpendVault never clicks it for you.
+              </p>
               <ul className="mt-3 space-y-3">
                 {f.confirmations.map((c) => (
                   <li key={c.id} className="rounded-lg bg-white/5 p-3">
@@ -374,7 +379,7 @@ function ForwardingCard() {
                     ) : null}
                     <p className="mt-1 text-xs text-fg-muted">
                       {c.forwardFrom ? `For ${c.forwardFrom} · ` : ""}
-                      {fmtTimestamp(c.createdAt)}
+                      Received {fmtTimestamp(c.createdAt)} · hidden after {fmtTimestamp(c.expiresAt)}
                     </p>
                   </li>
                 ))}
@@ -403,6 +408,20 @@ function ForwardingCard() {
             <pre className="mt-1.5 overflow-x-auto rounded-lg bg-bg-subtle p-3 text-xs whitespace-pre-wrap break-all">{f.gmailFilterQuery}</pre>
             <CopyButton value={f.gmailFilterQuery} label="Copy filter" className="mt-2" />
           </div>
+          <GmailFilterFile steps={f.gmailImportSteps} />
+
+          <details className="rounded-xl bg-bg-subtle p-3 text-sm">
+            <summary className="cursor-pointer font-medium">Use Outlook instead?</summary>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-fg-muted">
+              {f.outlook.steps.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ol>
+            <p className="mt-3 text-xs font-medium">Bank domains for the rule</p>
+            <pre className="mt-1.5 max-h-40 overflow-auto rounded-lg bg-zinc-950/60 p-3 text-xs">{f.outlook.senders.join("\n")}</pre>
+            <CopyButton value={f.outlook.senders.join("\n")} label="Copy domains" className="mt-2" />
+          </details>
+
           <p className="text-xs text-fg-muted">
             Tip: in the filter, also tick &ldquo;Also apply filter to matching conversations&rdquo; only if you want old statements imported too.
             Gmail forwards only new mail; for older statements, forward them by hand or upload them in{" "}
@@ -414,6 +433,37 @@ function ForwardingCard() {
         </div>
       )}
     </Panel>
+  );
+}
+
+function GmailFilterFile({ steps }: { steps: string[] }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function download() {
+    setBusy(true);
+    setError(null);
+    try {
+      await downloadGmailFilter();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="rounded-xl border border-emerald-400/20 bg-emerald-400/[0.06] p-4">
+      <p className="text-sm font-medium">Faster: import a ready-made Gmail filter</p>
+      <p className="text-xs text-fg-muted">One file with every US and Indian bank and card sender (statements, purchase alerts, &ldquo;statement ready&rdquo; mails), forwarding to your address.</p>
+      <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-fg-muted">
+        {steps.map((s, i) => (
+          <li key={i}>{s}</li>
+        ))}
+      </ol>
+      <Button className="mt-3" variant="outline" onClick={download} disabled={busy}>
+        {busy ? <Spinner /> : <Download />} Download Gmail filter
+      </Button>
+      <ErrorText>{error}</ErrorText>
+    </div>
   );
 }
 

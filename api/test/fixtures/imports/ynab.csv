@@ -1,0 +1,4 @@
+﻿"Account","Flag","Date","Payee","Category Group/Category","Category Group","Category","Memo","Outflow","Inflow","Cleared"
+"Checking","","11/03/2026","Trader Joe's","Everyday: Groceries","Everyday","Groceries","","$42.17","$0.00","Cleared"
+"Checking","","11/15/2026","Acme Corp","Inflow: Ready to Assign","Inflow","Ready to Assign","","$0.00","$2,500.00","Cleared"
+"Card","","11/18/2026","Corner Bistro","Everyday: Dining Out","Everyday","Dining Out","","$38.00","$0.00","Uncleared"

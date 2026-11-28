@@ -1,0 +1,4 @@
+date,name,amount,status,category,parent category,excluded,tags,type,account,account mask,note,recurring
+2026-11-03,Trader Joe's,42.17,posted,Groceries,Food,false,,regular,Example Checking,5678,,
+2026-11-15,Acme Corp,-2500.00,posted,Income,,false,,income,Example Checking,5678,,
+2026-11-16,Card payment,300.00,posted,Transfer,,false,,internal transfer,Example Checking,5678,,
