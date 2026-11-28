@@ -43,7 +43,10 @@ export function Footer({ narrow = false }: { narrow?: boolean }) {
             </p>
             <p className="text-xs">Built by pandas. Loved by people.</p>
           </div>
-          <p className="text-xs sm:text-right">SpendVault is not financial advice.</p>
+          <div className="space-y-1 text-xs sm:text-right">
+            <p>SpendVault is not financial advice.</p>
+            <p>Some suggestions may earn us a commission. We never sell your data.</p>
+          </div>
         </div>
       </div>
     </footer>

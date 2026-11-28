@@ -12,6 +12,7 @@ const TOC = [
   { id: "collect", title: "What we collect" },
   { id: "not-collect", title: "What we never collect" },
   { id: "use", title: "How we use it" },
+  { id: "partner-offers", title: "Partner offers" },
   { id: "processors", title: "Who processes it for us" },
   { id: "security", title: "How it's protected" },
   { id: "retention", title: "How long we keep it" },
@@ -72,7 +73,7 @@ export default function PrivacyPage() {
         <H3>Receipts</H3>
         <p>
           Receipt photos, invoice or e-bill PDFs, and order or payment confirmation emails you send us (by camera, upload, share, WhatsApp or
-          forwarding). We store the original encrypted, as described in section 6. From each receipt we extract the shop name, purchase date,
+          forwarding). We store the original encrypted, as described in section 7. From each receipt we extract the shop name, purchase date,
           total, tax, currency and its line items (item name, quantity, price and a category for each item, which you can change), and we
           record which of your transactions it matches. If you type a receipt&apos;s details in yourself, we store what you enter.
         </p>
@@ -140,7 +141,7 @@ export default function PrivacyPage() {
           settings. We record when they last looked so you can see it, and you can remove their access at any time.
         </p>
         <H3>PDF passwords</H3>
-        <p>Passwords you save so we can open locked statement PDFs, stored encrypted, as described in section 6.</p>
+        <p>Passwords you save so we can open locked statement PDFs, stored encrypted, as described in section 7.</p>
         <H3>WhatsApp number (only if you link it)</H3>
         <p>
           If you link WhatsApp, we store your phone number so we can match files you send to your account, plus the messages and files you
@@ -181,7 +182,18 @@ export default function PrivacyPage() {
         <p>We don&apos;t sell or rent your data, and we don&apos;t use it for advertising or to build profiles for anyone else.</p>
       </Section>
 
-      <Section id="processors" title="5. Who processes it for us">
+      <Section id="partner-offers" title="5. Partner offers">
+        <p>
+          SpendVault may show you offers from partners, such as internet, mobile or energy plans, based on your spending. If you sign up
+          through one of those links, we may earn a commission.
+        </p>
+        <UL>
+          <li>Partners never receive your statements or transactions.</li>
+          <li>We never sell your data.</li>
+        </UL>
+      </Section>
+
+      <Section id="processors" title="6. Who processes it for us">
         <p>We use a small number of service providers, each only for the job listed:</p>
         <UL>
           <li>
@@ -220,7 +232,7 @@ export default function PrivacyPage() {
         <p>We may also disclose data if the law requires it, or to protect the rights and safety of our users or of 3PandaLabs.</p>
       </Section>
 
-      <Section id="security" title="6. How it's protected">
+      <Section id="security" title="7. How it's protected">
         <UL>
           <li>All traffic uses HTTPS.</li>
           <li>PDF passwords and stored original documents, including receipt images, are encrypted with AES-256-GCM before they&apos;re written to disk.</li>
@@ -233,7 +245,7 @@ export default function PrivacyPage() {
         <p>No system is perfectly secure. If a breach affects your data, we&apos;ll notify you and the authorities as the law requires.</p>
       </Section>
 
-      <Section id="retention" title="7. How long we keep it">
+      <Section id="retention" title="8. How long we keep it">
         <UL>
           <li>
             <strong>Original files, emails and receipt images:</strong> deleted once they&apos;ve been read successfully, unless you turn off
@@ -253,7 +265,7 @@ export default function PrivacyPage() {
         </UL>
       </Section>
 
-      <Section id="rights" title="8. Your rights, including under India's DPDP Act">
+      <Section id="rights" title="9. Your rights, including under India's DPDP Act">
         <p>
           If you are in India, the Digital Personal Data Protection Act, 2023 gives you the right to access a summary of your personal data,
           to correct and complete it, to have it erased, to nominate someone to exercise your rights if you die or become incapacitated, and to
@@ -284,18 +296,18 @@ export default function PrivacyPage() {
         </p>
       </Section>
 
-      <Section id="children" title="9. Children">
+      <Section id="children" title="10. Children">
         <p>SpendVault is for people 18 and older. We don&apos;t knowingly collect data from children; if you believe a child has signed up, email us and we&apos;ll delete the account.</p>
       </Section>
 
-      <Section id="changes" title="10. Changes">
+      <Section id="changes" title="11. Changes">
         <p>
           If we change this policy in a way that matters, we&apos;ll email you before it takes effect. The date at the top shows the latest
           version.
         </p>
       </Section>
 
-      <Section id="contact" title="11. Contact and grievances">
+      <Section id="contact" title="12. Contact and grievances">
         <p>
           3PandaLabs LLC, New Jersey, USA. Email <Mail /> for privacy questions, data requests and grievances (our Grievance Officer reads this
           mailbox). This policy is governed by the laws of the State of New Jersey, USA, without affecting any rights you have under the laws of
