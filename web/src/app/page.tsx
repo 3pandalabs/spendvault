@@ -221,7 +221,7 @@ export default function Home() {
       <PublicHeader />
       <main className="flex-1">
         {/* Hero */}
-        <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-6 pt-8 pb-16 sm:pt-14 lg:grid-cols-[1.05fr_1fr]">
+        <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 sm:px-6 pt-8 pb-16 sm:pt-14 lg:grid-cols-[1.05fr_1fr]">
           <div className="min-w-0">
             <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs font-medium tracking-wide text-amber-200 uppercase">
               <ShieldCheck className="size-3.5" /> No bank login. No inbox access.
@@ -279,7 +279,7 @@ export default function Home() {
         </section>
 
         {/* Receipts: the headline differentiator */}
-        <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-6 py-20 lg:grid-cols-[1fr_1.05fr]">
+        <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 sm:px-6 py-20 lg:grid-cols-[1fr_1.05fr]">
           <div className="min-w-0">
             <SectionTitle
               eyebrow="Receipts"
@@ -312,7 +312,7 @@ export default function Home() {
         </section>
 
         {/* How it works */}
-        <section className="mx-auto w-full max-w-6xl px-6 pb-20">
+        <section className="mx-auto w-full max-w-6xl px-4 sm:px-6 pb-20">
           <SectionTitle eyebrow="How it works" title={<>Three steps, <span className="spv-shimmer">then it runs itself.</span></>} />
           <ol className="relative mt-12 grid gap-5 md:grid-cols-3">
             <div aria-hidden className="spv-dash absolute top-7 right-[16%] left-[16%] hidden h-[2px] md:block" />
@@ -332,7 +332,7 @@ export default function Home() {
         </section>
 
         {/* Ways in + fees */}
-        <section className="mx-auto w-full max-w-6xl px-6 pb-20">
+        <section className="mx-auto w-full max-w-6xl px-4 sm:px-6 pb-20">
           <SectionTitle eyebrow="What you get" title={<>See it, <span className="spv-shimmer">then cut it.</span></>} />
           <div className="mt-12 grid gap-5 lg:grid-cols-2">
             {/* Ways in */}
@@ -386,7 +386,7 @@ export default function Home() {
         </section>
 
         {/* Plan ahead: safe to spend, subscriptions, budgets */}
-        <section className="mx-auto w-full max-w-6xl px-6 pb-20">
+        <section className="mx-auto w-full max-w-6xl px-4 sm:px-6 pb-20">
           <SectionTitle eyebrow="Plan ahead" title={<>Know what&apos;s left <span className="spv-shimmer">before you spend it.</span></>} />
           <div className="mt-12 grid gap-5 lg:grid-cols-3">
             {/* Safe to spend */}
@@ -517,7 +517,7 @@ export default function Home() {
         </section>
 
         {/* For local business owners (business mode) */}
-        <section id="business" className="mx-auto w-full max-w-6xl px-6 pb-20">
+        <section id="business" className="mx-auto w-full max-w-6xl px-4 sm:px-6 pb-20">
           <SectionTitle eyebrow="For local business owners" title={<>Run a business on the same cards? <span className="spv-shimmer">Keep the two apart.</span></>} />
           <p className="mt-5 max-w-2xl text-lg text-zinc-400">
             For sole proprietors and single-member LLCs: the salon, the contractor, the food truck, the corner shop. Turn on business mode in Settings and
@@ -538,7 +538,7 @@ export default function Home() {
         </section>
 
         {/* Free calculators: public, no sign-in */}
-        <section className="mx-auto w-full max-w-6xl px-6 pb-20">
+        <section className="mx-auto w-full max-w-6xl px-4 sm:px-6 pb-20">
           <SectionTitle eyebrow="Free calculators" title={<>Run the numbers, <span className="spv-shimmer">no sign-up needed.</span></>} />
           <p className="mt-5 max-w-2xl text-lg text-zinc-400">
             Eight money calculators, free for anyone. Everything runs in your browser and nothing you type is sent to us. Sign up and SpendVault
@@ -569,7 +569,7 @@ export default function Home() {
         </section>
 
         {/* Privacy */}
-        <section className="mx-auto w-full max-w-6xl px-6 pb-20">
+        <section className="mx-auto w-full max-w-6xl px-4 sm:px-6 pb-20">
           <div className="spv-ring-border">
             <div className="rounded-[calc(1.25rem-1px)] bg-zinc-950/95 p-6 sm:p-10">
               <p className="font-mono text-xs tracking-widest text-amber-300/80 uppercase">Privacy</p>
@@ -600,7 +600,7 @@ export default function Home() {
         </section>
 
         {/* Closing CTA */}
-        <section className="mx-auto w-full max-w-6xl px-6 pb-24">
+        <section className="mx-auto w-full max-w-6xl px-4 sm:px-6 pb-24">
           <div className="spv-glow relative overflow-hidden rounded-[2rem] border border-white/10 px-6 py-16 text-center sm:py-20">
             <h2 className="spv-display mx-auto max-w-2xl text-4xl leading-tight font-extrabold text-balance sm:text-6xl">
               See last month&apos;s spending in <span className="spv-shimmer">five minutes</span>

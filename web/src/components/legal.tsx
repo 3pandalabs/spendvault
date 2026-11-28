@@ -2,6 +2,7 @@
 // own header with a way back to the site, big title, effective date, an
 // amber-ruled summary, then prose. Server components only.
 import Link from "next/link";
+import { CONTAINER, CONTAINER_NARROW } from "@/components/container";
 import { Footer } from "@/components/Footer";
 import { Logo } from "@/components/Wordmark";
 
@@ -13,7 +14,7 @@ export type TocEntry = { id: string; title: string };
 /** AdVault's landing header: wordmark + tag left, Log in / Get started right. */
 export function PublicHeader() {
   return (
-    <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-6 py-6">
+    <header className={`${CONTAINER} flex items-center justify-between gap-3 py-6`}>
       <Logo stack="phone" />
       <nav className="flex items-center gap-2 text-sm">
         <Link href="/calculators" className="hidden rounded-lg px-3 py-2 whitespace-nowrap text-zinc-300 hover:bg-white/10 sm:inline-flex">
@@ -49,7 +50,7 @@ export function LegalPage({
 }) {
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-6 py-6">
+      <header className={`${CONTAINER_NARROW} flex items-center justify-between gap-3 py-6`}>
         <Logo stack="phone" />
         <nav className="text-sm">
           <Link href="/" className="rounded-lg px-3 py-2 whitespace-nowrap text-zinc-300 hover:bg-white/10">
@@ -57,7 +58,7 @@ export function LegalPage({
           </Link>
         </nav>
       </header>
-      <main className="mx-auto w-full max-w-3xl flex-1 px-6 pt-6 pb-20">
+      <main className={`${CONTAINER_NARROW} flex-1 pt-6 pb-20`}>
         <article>
           <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{title}</h1>
           <p className="mt-3 text-sm text-zinc-500">Last updated {updated}</p>
@@ -79,7 +80,7 @@ export function LegalPage({
           <div className="[&_li>strong]:font-medium [&_strong]:text-zinc-200">{children}</div>
         </article>
       </main>
-      <Footer />
+      <Footer narrow />
     </div>
   );
 }
