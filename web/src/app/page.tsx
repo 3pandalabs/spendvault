@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  ArrowUpRight,
   Banknote,
   Calculator,
   Repeat,
@@ -148,9 +149,21 @@ const FEATURES = [
   { icon: PiggyBank, t: "Savings goals", b: "Set a target and a date and see how much to put aside each month." },
   { icon: Mail, t: "Weekly or monthly summary", b: "An optional email with what you spent, your top categories, new subscriptions and card payments coming up." },
   { icon: FileText, t: "Tax tags", b: "Tag charges and receipt items as tax-deductible, business or HSA/FSA eligible, then export the year as a CSV." },
-  { icon: Banknote, t: "Cash spends", b: "Paid in cash? Add it in a few taps and it counts in your budgets and dashboard like everything else." },
+  { icon: Banknote, t: "Cash spends", b: "Paid in cash? Log it in a few taps, right alongside your forwarded statements, and it counts in your budgets and dashboard like everything else." },
   { icon: Repeat, t: "Budget rollover", b: "Carry what you didn't spend into next month, and overspending too if you like, per category or overall." },
-  { icon: Calculator, t: "Calculators", b: "FIRE, SIP, loans, card payoff, emergency fund and retirement, filled in from your own numbers." },
+  { icon: Calculator, t: "Calculators", b: "FIRE, compound interest, loans, card payoff, emergency fund and retirement. Signed in, they fill in from your own numbers." },
+];
+
+// The 8 public calculators at /calculators (labels match web/src/components/calculators.tsx).
+const CALCULATORS = [
+  { t: "FIRE number", b: "How much you need to stop working, with Lean, Fat, Coast and Barista FIRE." },
+  { t: "Compound interest", b: "What monthly investing grows to, with an optional yearly step-up." },
+  { t: "Loan payoff", b: "Monthly payment, the full amortization schedule and what extra payments save." },
+  { t: "Credit card payoff", b: "Avalanche vs snowball vs minimums only: which clears your cards sooner and cheaper." },
+  { t: "Emergency fund", b: "How many months of essentials you have saved, and how far to go." },
+  { t: "Retirement", b: "The nest egg you need once prices rise, and what to invest each month." },
+  { t: "Inflation", b: "What something costs later, and what today's dollars will be worth." },
+  { t: "Savings goal", b: "How much to put away each month to hit a goal by a date." },
 ];
 
 const PRIVACY = [
@@ -213,7 +226,7 @@ export default function Home() {
             </div>
             <p className="mt-6 flex items-center gap-2 text-sm text-zinc-500">
               <span className="spv-live size-2 shrink-0 rounded-full bg-emerald-400" aria-hidden />
-              Free while in early access. Works with Indian banks too.
+              Free while in early access. Made for US banks and cards.
             </p>
           </div>
 
@@ -451,7 +464,13 @@ export default function Home() {
                   );
                 })}
               </ul>
-              <p className="mt-5 flex gap-2 rounded-lg border border-amber-400/25 bg-amber-400/10 p-3 text-sm text-zinc-300">
+              <p className="mt-4 flex items-center gap-2 text-sm text-zinc-400">
+                <Repeat className="size-4 shrink-0 text-emerald-300" aria-hidden />
+                <span>
+                  <span className="font-medium text-emerald-300 tabular">+{usd.format(58)}</span> unspent groceries rolled over from October
+                </span>
+              </p>
+              <p className="mt-4 flex gap-2 rounded-lg border border-amber-400/25 bg-amber-400/10 p-3 text-sm text-zinc-300">
                 <Check className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
                 <span>Budgets are suggested from your last 3 months. Accept them as they are, or tweak.</span>
               </p>
@@ -469,6 +488,37 @@ export default function Home() {
               </div>
             ))}
           </div>
+        </section>
+
+        {/* Free calculators: public, no sign-in */}
+        <section className="mx-auto w-full max-w-6xl px-6 pb-20">
+          <SectionTitle eyebrow="Free calculators" title={<>Run the numbers, <span className="spv-shimmer">no sign-up needed.</span></>} />
+          <p className="mt-5 max-w-2xl text-lg text-zinc-400">
+            Eight money calculators, free for anyone. Everything runs in your browser and nothing you type is sent to us. Sign up and SpendVault
+            fills them in from your own spending.
+          </p>
+          <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {CALCULATORS.map((c) => (
+              <li key={c.t} className="min-w-0">
+                <Link
+                  href="/calculators"
+                  className="spv-tile group flex h-full flex-col rounded-2xl border border-white/10 bg-white/[0.03] p-5 hover:border-amber-400/40"
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Calculator className="size-4 shrink-0 text-amber-300" aria-hidden />
+                      <span className="font-semibold text-zinc-100">{c.t}</span>
+                    </span>
+                    <ArrowUpRight className="size-4 shrink-0 text-zinc-500 group-hover:text-amber-300" aria-hidden />
+                  </span>
+                  <span className="mt-2 text-sm text-zinc-400">{c.b}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <Link href="/calculators" className="mt-8 inline-flex items-center gap-1.5 text-sm font-medium text-amber-300 hover:text-amber-200">
+            Open the free calculators <ArrowRight className="size-4" />
+          </Link>
         </section>
 
         {/* Privacy */}
