@@ -7,6 +7,9 @@ export const metadata: Metadata = {
   alternates: { canonical: "/privacy" },
 };
 
+// Org public inbox for privacy and data requests (US state-law requests + DPDP grievances).
+const PRIVACY_EMAIL = "3pandas@3pandalabs.com";
+
 const TOC = [
   { id: "summary", title: "The short version" },
   { id: "collect", title: "What we collect" },
@@ -16,7 +19,8 @@ const TOC = [
   { id: "processors", title: "Who processes it for us" },
   { id: "security", title: "How it's protected" },
   { id: "retention", title: "How long we keep it" },
-  { id: "rights", title: "Your rights, including under India's DPDP Act" },
+  { id: "us-rights", title: "Your rights in the US" },
+  { id: "rights", title: "Your rights in India (DPDP Act)" },
   { id: "children", title: "Children" },
   { id: "changes", title: "Changes" },
   { id: "contact", title: "Contact and grievances" },
@@ -26,7 +30,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="28 November 2026"
+      updated="November 28, 2026"
       toc={TOC}
       intro={
         <>
@@ -51,6 +55,10 @@ export default function PrivacyPage() {
           <li>
             We never sell your data or share your statements with anyone. We may show you offers from partners that match your spending; see{" "}
             <A href="#partner-offers">Partner offers</A>. You can export or delete everything at any time.
+          </li>
+          <li>
+            US residents: see <A href="#us-rights">Your rights in the US</A>. India users: see{" "}
+            <A href="#rights">Your rights in India</A>.
           </li>
         </UL>
       </Section>
@@ -232,8 +240,8 @@ export default function PrivacyPage() {
           </li>
         </UL>
         <p>
-          Some of these providers process data outside India. We transfer data only to countries not restricted by the Government of India
-          under the DPDP Act, and we require providers to protect it.
+          Our providers are in the USA and Germany. For users in India: some of these providers process data outside India. We transfer data
+          only to countries not restricted by the Government of India under the DPDP Act, and we require providers to protect it.
         </p>
         <p>We may also disclose data if the law requires it, or to protect the rights and safety of our users or of 3PandaLabs.</p>
       </Section>
@@ -271,14 +279,63 @@ export default function PrivacyPage() {
         </UL>
       </Section>
 
-      <Section id="rights" title="9. Your rights, including under India's DPDP Act">
+      <Section id="us-rights" title="9. Your rights in the US">
         <p>
-          If you are in India, the Digital Personal Data Protection Act, 2023 gives you the right to access a summary of your personal data,
-          to correct and complete it, to have it erased, to nominate someone to exercise your rights if you die or become incapacitated, and to
-          grievance redressal. You can withdraw consent at any time by deleting your account; this doesn&apos;t affect processing that
-          happened before.
+          If you live in California, the California Consumer Privacy Act as amended by the California Privacy Rights Act (CCPA/CPRA) gives you
+          privacy rights over your personal information. Several other states have similar laws, including Virginia, Colorado, Connecticut,
+          Utah, Texas and Oregon. We offer the same rights to every SpendVault user in the US, whichever state you live in:
         </p>
-        <p>Wherever you live, you can:</p>
+        <UL>
+          <li>
+            <strong>Right to know.</strong> You can ask what personal information we hold about you, where it came from, why we use it and who
+            we share it with. Sections 2 to 6 of this policy describe all of it, and the export in <A href="/settings">Settings</A> gives you a
+            copy of your data.
+          </li>
+          <li>
+            <strong>Right to delete.</strong> You can delete your account and all its data from <A href="/settings">Settings</A> (see{" "}
+            <A href="/delete-account">how to delete your account</A>), or ask us to delete it.
+          </li>
+          <li>
+            <strong>Right to correct.</strong> You can fix most of your data yourself in the app (categories, receipt details, notes, your
+            name and settings), or ask us to correct anything else.
+          </li>
+          <li>
+            <strong>Right to opt out of sale or sharing.</strong> We don&apos;t sell your personal information, and we don&apos;t share it for
+            cross-context behavioral advertising (ads targeted at you based on what you do on other websites and apps). Partner offers are
+            matched inside SpendVault, and we don&apos;t share your data with advertisers or partners (see{" "}
+            <A href="#partner-offers">Partner offers</A>), so there is nothing to opt out of. If that ever changes, we&apos;ll update this
+            policy first and give you a way to opt out.
+          </li>
+        </UL>
+        <H3>Banks and the GLBA</H3>
+        <p>
+          SpendVault is not a bank, and we have no access to your bank or card accounts. The federal Gramm-Leach-Bliley Act (GLBA) covers how
+          your bank or card issuer handles your data. We get financial data only from what you forward or upload to us: statement emails,
+          alerts, files and receipts.
+        </p>
+        <H3>How to use these rights</H3>
+        <UL>
+          <li>
+            In the app: use the export and delete-account features in <A href="/settings">Settings</A>.
+          </li>
+          <li>
+            By email: write to <Mail to={PRIVACY_EMAIL} /> from the email address on your account (so we can tell the request is from you) and say what you need.
+          </li>
+        </UL>
+        <p>
+          We respond within 45 days. We won&apos;t treat you differently for using any of these rights: you won&apos;t get a different price,
+          a worse service or fewer features.
+        </p>
+      </Section>
+
+      <Section id="rights" title="10. Your rights in India (DPDP Act)">
+        <p>
+          This section is for users in India (accounts using Indian rupees). The Digital Personal Data Protection Act, 2023 gives you the right
+          to access a summary of your personal data, to correct and complete it, to have it erased, to nominate someone to exercise your rights
+          if you die or become incapacitated, and to grievance redressal. You can withdraw consent at any time by deleting your account; this
+          doesn&apos;t affect processing that happened before.
+        </p>
+        <p>You can:</p>
         <UL>
           <li>
             <strong>Export</strong> your transactions and receipt line items as CSV files, or every transaction, account, alert and receipt
@@ -297,25 +354,25 @@ export default function PrivacyPage() {
           </li>
         </UL>
         <p>
-          For anything else, email <Mail />. We answer within 30 days. If you&apos;re not satisfied, you can complain to the Data Protection
-          Board of India or your local data protection authority.
+          For anything else, email <Mail to={PRIVACY_EMAIL} />. We answer within 30 days. If you&apos;re not satisfied, you can complain to the Data Protection
+          Board of India.
         </p>
       </Section>
 
-      <Section id="children" title="10. Children">
+      <Section id="children" title="11. Children">
         <p>SpendVault is for people 18 and older. We don&apos;t knowingly collect data from children; if you believe a child has signed up, email us and we&apos;ll delete the account.</p>
       </Section>
 
-      <Section id="changes" title="11. Changes">
+      <Section id="changes" title="12. Changes">
         <p>
           If we change this policy in a way that matters, we&apos;ll email you before it takes effect. The date at the top shows the latest
           version.
         </p>
       </Section>
 
-      <Section id="contact" title="12. Contact and grievances">
+      <Section id="contact" title="13. Contact and grievances">
         <p>
-          3PandaLabs LLC, New Jersey, USA. Email <Mail /> for privacy questions, data requests and grievances (our Grievance Officer reads this
+          3PandaLabs LLC, New Jersey, USA. Email <Mail to={PRIVACY_EMAIL} /> for privacy questions, data requests and grievances (our Grievance Officer reads this
           mailbox). This policy is governed by the laws of the State of New Jersey, USA, without affecting any rights you have under the laws of
           the country where you live.
         </p>

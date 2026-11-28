@@ -90,6 +90,13 @@ async function ownerBasics(v: Viewer) {
   return { profile: p, today: todayFor(p), currency: p.baseCurrency };
 }
 
+/** Business totals are base-currency only (no FX): rows in other currencies are left out and counted here. */
+function splitByCurrency(rows: BizRow[], base: string) {
+  const inBase = rows.filter((r) => r.currency === base);
+  const other = rows.filter((r) => r.currency !== base);
+  return { inBase, otherCurrency: { count: other.length, currencies: [...new Set(other.map((r) => r.currency))].sort() } };
+}
+
 function bizTxnView(r: BizRow) {
   return {
     id: r.id,
@@ -228,12 +235,12 @@ export async function businessRoutes(fastify: FastifyInstance) {
         const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
         range = { from: `${req.query.month}-01`, to: `${req.query.month}-${String(last).padStart(2, "0")}` };
       } else range = resolveRange(req.query, today);
-      const rows = await loadBizRows(v, { ...range, currency });
-      const totals = businessSplitTotals(rows.map(asBizTxn), NON_SPEND as ReadonlySet<string>);
-      // Accountants only ever see the business side.
+      const { inBase, otherCurrency } = splitByCurrency(await loadBizRows(v, range), currency);
+      const totals = businessSplitTotals(inBase.map(asBizTxn), NON_SPEND as ReadonlySet<string>);
+      // Accountants only ever see the business side (loadBizRows already limits their rows).
       return v.role === "accountant"
-        ? { ...range, currency, business: totals.business, businessCount: totals.businessCount, businessIncome: totals.businessIncome, personal: null, unmarked: null, personalCount: null, unmarkedCount: null }
-        : { ...range, currency, ...totals };
+        ? { ...range, currency, business: totals.business, businessCount: totals.businessCount, businessIncome: totals.businessIncome, personal: null, unmarked: null, personalCount: null, unmarkedCount: null, otherCurrency }
+        : { ...range, currency, ...totals, otherCurrency };
     },
   );
 
@@ -241,7 +248,7 @@ export async function businessRoutes(fastify: FastifyInstance) {
     const v = viewerOf(req);
     const { today, currency, profile } = await ownerBasics(v);
     const year = req.query.year ?? Number(today.slice(0, 4));
-    const rows = await loadBizRows(v, { from: `${year}-01-01`, to: `${year}-12-31`, use: "business", currency });
+    const { inBase: rows, otherCurrency } = splitByCurrency(await loadBizRows(v, { from: `${year}-01-01`, to: `${year}-12-31`, use: "business" }), currency);
     const unmarked =
       v.role === "owner"
         ? await db.execute<{ n: number }>(sql`
@@ -258,6 +265,7 @@ export async function businessRoutes(fastify: FastifyInstance) {
       businessName: profile.label,
       ...scheduleCSummary(rows.map(asBizTxn)),
       unmarkedCount: unmarked ? (unmarked.rows[0]?.n ?? 0) : null,
+      otherCurrency,
       note: TAX_NOTE,
     };
   });

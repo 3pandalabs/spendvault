@@ -152,6 +152,12 @@ function ScheduleCPanel({ year, client, profile }: { year: number; client: strin
               {profile.readOnly ? null : " Set a line on those transactions if they belong on the form (a Zelle payment to a helper is usually contract labor)."}
             </p>
           ) : null}
+          <p className="mt-3 text-xs text-fg-muted">
+            Totals are in {cur} only: business mode doesn&apos;t convert currencies.
+            {(sc.data.otherCurrency?.count ?? 0) > 0
+              ? ` ${sc.data.otherCurrency!.count} business ${sc.data.otherCurrency!.count === 1 ? "charge" : "charges"} in ${sc.data.otherCurrency!.currencies.join(", ")} ${sc.data.otherCurrency!.count === 1 ? "is" : "are"} left out of this summary.`
+              : null}
+          </p>
           {(sc.data.unmarkedCount ?? 0) > 0 ? (
             <p className="mt-2 text-xs text-fg-muted">
               {sc.data.unmarkedCount} charges in {year} aren&apos;t marked business or personal yet.{" "}
@@ -237,6 +243,7 @@ function ExportsPanel({ year, client, readOnly }: { year: number; client: string
         {btn("accountant", "Accountant CSV", "Business %, Schedule C line, receipt links, notes, tags")}
       </div>
       <p className="mt-2 text-xs text-fg-muted">Files only: nothing is sent to QuickBooks or Xero. Import them there yourself.</p>
+      <p className="mt-1 text-xs text-fg-muted">Base currency only: amounts are exported as the bank reported them, with no currency conversion. If you have charges in another currency, check them before you import.</p>
       <ErrorText>{error}</ErrorText>
     </Panel>
   );

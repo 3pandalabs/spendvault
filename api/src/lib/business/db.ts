@@ -13,13 +13,27 @@ import { normalizeEmail } from "../household/invite.js";
 import { ACCOUNTANT_INVITE_TTL_MS, MAX_ACCOUNTANTS, accountantInviteMail, checkAccountantInvite, grantStatus, type Viewer } from "./access.js";
 import { effectiveLine, effectiveMarker, isBizUse, NO_LINE, isScheduleCLine, type BizTxn, type BizUse, type ScheduleCLine } from "./scheduleC.js";
 
-/** The matching business rule as JSON (or null), for a drizzle select over `transactions`. */
+/**
+ * The matching business rule as JSON (or null), for a drizzle select over `transactions`.
+ * Column names are written out qualified on purpose: in a select LIST drizzle renders
+ * `${transactions.userId}` as a bare "user_id", which inside this subquery binds to
+ * `business_rules.user_id` itself and matched every rule of every user.
+ */
 export const ruleJson = sql<RuleJson | null>`(SELECT json_build_object('use', r.biz_use, 'pct', r.biz_pct, 'line', r.schedule_c_line)
-  FROM business_rules r WHERE r.user_id = ${transactions.userId} AND r.merchant = lower(trim(${transactions.merchant})))`;
+  FROM business_rules r WHERE r.user_id = "transactions"."user_id" AND r.merchant = lower(trim("transactions"."merchant")))`;
 export type RuleJson = { use: string; pct: number | null; line: string | null };
 
+/** The business rule for one transaction (same match as `ruleJson`), for single-row reads like GET /transactions/:id. */
+export async function businessRuleFor(userId: string, merchant: string): Promise<RuleJson | null> {
+  const r = await db.execute<{ use: string; pct: number | null; line: string | null }>(sql`
+    SELECT r.biz_use AS use, r.biz_pct AS pct, r.schedule_c_line AS line FROM business_rules r
+    WHERE r.user_id = ${userId} AND r.merchant = lower(trim(${merchant})) LIMIT 1`);
+  const row = r.rows[0];
+  return row ? { use: row.use, pct: row.pct === null ? null : Number(row.pct), line: row.line } : null;
+}
+
 /** Effective marker in SQL (own, else rule). */
-export const effUseSql = sql`COALESCE(${transactions.bizUse}, (SELECT r.biz_use FROM business_rules r WHERE r.user_id = ${transactions.userId} AND r.merchant = lower(trim(${transactions.merchant}))))`;
+export const effUseSql = sql`COALESCE("transactions"."biz_use", (SELECT r.biz_use FROM business_rules r WHERE r.user_id = "transactions"."user_id" AND r.merchant = lower(trim("transactions"."merchant"))))`;
 
 /** WHERE fragment for the `biz` filter: business (business + split), personal, split, unmarked. */
 export function bizFilterSql(f: "business" | "personal" | "split" | "unmarked" | undefined): SQL | undefined {
