@@ -10,7 +10,7 @@ import { SITE_URL } from "@/lib/site";
 // og:image = the 1200x630 card generated from brand/og (public/og.png).
 const TITLE = "SpendVault — Every card, every receipt, down to the line item | by 3PandaLabs";
 const DESCRIPTION =
-  "Forward statements, purchase alerts and receipts and see where your money goes, down to the line item. SpendVault tracks subscriptions, flags hidden fees, shows what's safe to spend, and never asks for your bank login.";
+  "Forward statements, purchase alerts and receipts and see where your money goes, down to the line item. SpendVault tracks subscriptions, flags hidden fees, shows what's safe to spend, logs cash spends, rolls unused budget into next month, and never asks for your bank login. Plus free money calculators.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

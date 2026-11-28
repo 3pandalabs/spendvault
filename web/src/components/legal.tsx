@@ -16,6 +16,9 @@ export function PublicHeader() {
     <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-6 py-6">
       <Logo stack="phone" />
       <nav className="flex items-center gap-2 text-sm">
+        <Link href="/calculators" className="hidden rounded-lg px-3 py-2 whitespace-nowrap text-zinc-300 hover:bg-white/10 sm:inline-flex">
+          Calculators
+        </Link>
         <Link href="/login" className="rounded-lg px-3 py-2 whitespace-nowrap text-zinc-300 hover:bg-white/10">
           Log in
         </Link>
