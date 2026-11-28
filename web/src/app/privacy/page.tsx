@@ -48,7 +48,10 @@ export default function PrivacyPage() {
           <li>We never ask for, and never have, your bank or card login. We can&apos;t move money.</li>
           <li>Original statement files and receipt images are encrypted while stored and deleted after we read them, unless you turn that off in Settings.</li>
           <li>PDF passwords are encrypted and never shown back to anyone, including you.</li>
-          <li>We don&apos;t sell your data or use it for advertising. You can export or delete everything at any time.</li>
+          <li>
+            We never sell your data or share your statements with anyone. We may show you offers from partners that match your spending; see{" "}
+            <A href="#partner-offers">Partner offers</A>. You can export or delete everything at any time.
+          </li>
         </UL>
       </Section>
 
@@ -179,7 +182,10 @@ export default function PrivacyPage() {
           <li>To keep the service secure, prevent abuse and fix problems.</li>
           <li>Your category corrections teach the app how to categorise your own future transactions. They aren&apos;t shared with other users.</li>
         </UL>
-        <p>We don&apos;t sell or rent your data, and we don&apos;t use it for advertising or to build profiles for anyone else.</p>
+        <p>
+          We don&apos;t sell or rent your data, share it with advertisers, or build profiles for anyone else. Offers are matched inside
+          SpendVault; partners only learn about you if you click through and sign up.
+        </p>
       </Section>
 
       <Section id="partner-offers" title="5. Partner offers">
