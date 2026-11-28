@@ -39,9 +39,16 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+// Impact (affiliate network) site verification. Their checker reads the
+// `value` attribute, which Next's metadata API can't emit, so render it raw.
+const IMPACT_SITE_VERIFICATION = { value: "c97be56c-3347-4d23-91fb-65d84ea8b035" };
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en-US">
+      <head>
+        <meta name="impact-site-verification" {...IMPACT_SITE_VERIFICATION} />
+      </head>
       <body className={`min-h-screen bg-zinc-950 text-zinc-100 antialiased ${inter.variable}`}>
         <GradientBackdrop />
         {children}
