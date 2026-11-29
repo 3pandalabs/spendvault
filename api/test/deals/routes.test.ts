@@ -156,7 +156,9 @@ describe("GET /go/deal/:offerId", () => {
     const loc = String(res.headers.location);
     expect(loc).toBe(`https://aff.example/track?sub=${c.clickId}`);
     // No PII or spending data in what the partner receives.
-    for (const leak of [USER, ZIP, "85", "verizon", "Verizon"]) expect(loc).not.toContain(leak);
+    // (the random click id is stripped first: a UUID can contain "85" by chance)
+    const rest = loc.replace(c.clickId, "");
+    for (const leak of [USER, ZIP, "85", "verizon", "Verizon"]) expect(rest).not.toContain(leak);
   });
 
   it("no affiliate URL → plain provider page", async () => {
