@@ -64,10 +64,15 @@ export function dealsRoutesWith(store: DealsStore, cfg: DealsConfig) {
   return async function dealsRoutes(fastify: FastifyInstance) {
     const app = fastify.withTypeProvider<ZodTypeProvider>();
     const off = (reply: FastifyReply) => reply.code(404).send({ error: "not_found" });
+    // Flag check runs BEFORE auth, so with the flag off every user route is a plain 404 (not 401).
+    const gate = async (_req: FastifyRequest, reply: FastifyReply) => {
+      if (!cfg.enabled) return off(reply);
+    };
+    const user = [gate, requireAuth];
 
     // ------------------------------------------------------------ user routes
 
-    app.get("/deals", { preHandler: requireAuth }, async (req, reply) => {
+    app.get("/deals", { preHandler: user }, async (req, reply) => {
       if (!cfg.enabled) return off(reply);
       const s = await store.userSettings(req.userId!);
       if (!s) return reply.code(401).send({ error: "not_authenticated" });
@@ -96,13 +101,13 @@ export function dealsRoutesWith(store: DealsStore, cfg: DealsConfig) {
       };
     });
 
-    app.post("/deals/:offerId/dismiss", { preHandler: requireAuth, schema: { params: z.object({ offerId: UUID }) } }, async (req, reply) => {
+    app.post("/deals/:offerId/dismiss", { preHandler: user, schema: { params: z.object({ offerId: UUID }) } }, async (req, reply) => {
       if (!cfg.enabled) return off(reply);
       if (!(await store.dismiss(req.userId!, req.params.offerId))) return off(reply);
       return reply.code(204).send();
     });
 
-    app.delete("/deals/dismissals", { preHandler: requireAuth }, async (req, reply) => {
+    app.delete("/deals/dismissals", { preHandler: user }, async (req, reply) => {
       if (!cfg.enabled) return off(reply);
       await store.restoreDismissed(req.userId!);
       return reply.code(204).send();

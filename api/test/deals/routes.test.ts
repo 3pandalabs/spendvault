@@ -106,6 +106,8 @@ describe("DEALS_ENABLED off", () => {
       { method: "GET", url: `/go/deal/${OFFER}` },
     ] as const;
     for (const r of reqs) expect((await off.inject(r as never)).statusCode, r.url).toBe(404);
+    // Without auth too: the flag is checked before auth, so nothing reveals the feature.
+    for (const url of ["/deals", "/deals/dismissals"]) expect((await off.inject({ method: url === "/deals" ? "GET" : "DELETE", url })).statusCode).toBe(404);
     expect(offState.clicks).toEqual([]);
     expect(offState.dismissed.size).toBe(0);
   });
