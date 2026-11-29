@@ -15,8 +15,10 @@ export const MANUAL = "manual" as const;
 
 /** Rows a later statement line may mark as superseded. */
 export const SUPERSEDABLE_KINDS: readonly string[] = ["alert"];
-/** Rows that may supersede an alert row. */
-export const COVERING_KINDS: readonly string[] = ["statement", "csv"];
+/** Rows that may supersede an alert row (0008: a bank-synced row too). */
+export const COVERING_KINDS: readonly string[] = ["statement", "csv", "bank"];
+/** 0008: rows a bank-synced row supersedes (bank wins for posted transactions). Never manual. */
+export const BANK_COVERED_KINDS: readonly string[] = ["statement", "csv", "alert"];
 
 export const isManual = (t: { sourceKind: string }) => t.sourceKind === MANUAL;
 

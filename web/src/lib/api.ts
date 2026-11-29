@@ -9,6 +9,8 @@ import type {
   Account,
   Alert,
   BillingPlans,
+  BankConnectConfig,
+  BankConnection,
   CalculatorKey,
   CalculatorPrefill,
   CalculatorScenario,
@@ -122,6 +124,10 @@ const MESSAGE_COPY: Record<string, string> = {
   cannot_accept_own_invite: "That's your own invite. Send it to your accountant's email.",
   invalid_range: "The start date has to be before the end date.",
   range_too_long: "Pick a range of up to 3 years.",
+  bank_unavailable: "Bank connections aren't available right now. Email forwarding and uploads still work.",
+  invalid_nonce: "That bank sign-in took too long. Start again.",
+  invalid_enrollment: "Your bank connection couldn't be confirmed. Try connecting again.",
+  bank_failed: "Couldn't reach the bank connection service. Try again in a moment.",
 };
 
 /** The API said this needs SpendVault Plus (HTTP 402). */
@@ -487,6 +493,13 @@ export const deleteScenario = (calculator: CalculatorKey) => call<void>(`/calcul
 
 export const linkWhatsapp = () => call<WhatsappLink>("/whatsapp/link", { method: "POST" });
 export const unlinkWhatsapp = () => call<void>("/whatsapp/link", { method: "DELETE" });
+
+// ---- bank linking (0008, BANK_LINKING) ----
+
+export const getBankConfig = () => call<BankConnectConfig>("/bank/config");
+export const enrollBank = (nonce: string, enrollment: unknown) => call<BankConnection>("/bank/enroll", { method: "POST", body: { provider: "teller", nonce, enrollment } });
+export const listBankConnections = () => call<{ connections: BankConnection[] }>("/bank/connections");
+export const deleteBankConnection = (id: string) => call<{ providerRevoked: boolean }>(`/bank/connections/${enc(id)}`, { method: "DELETE" });
 
 // ---- business mode (0006) ----
 // `client` (an owner id) = read that business as their accountant; null/undefined = your own.

@@ -112,6 +112,9 @@ export const accounts = pgTable(
     currency: text("currency").notNull().default("INR"),
     // Latest statement closing balance counts toward net worth (0002).
     includeInNetWorth: boolean("include_in_net_worth").notNull().default(true),
+    // 0008 bank linking: the connection and provider account this row is synced from (null = statements only).
+    bankConnectionId: uuid("bank_connection_id"),
+    providerAccountId: text("provider_account_id"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("accounts_user_inst_kind_last4").on(t.userId, t.institution, t.kind, t.last4)],
@@ -195,7 +198,7 @@ export const transactions = pgTable(
     amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
     direction: text("direction").notNull(), // debit | credit
     currency: text("currency").notNull().default("INR"),
-    sourceKind: text("source_kind").notNull(), // statement | alert | csv | manual (0005, typed in by the user)
+    sourceKind: text("source_kind").notNull(), // statement | alert | csv | manual (0005, typed in by the user) | bank (0008, lib/bank)
     fingerprint: text("fingerprint").notNull(),
     // An alert transaction later matched by a statement line points here and is
     // excluded from every total (WHERE superseded_by IS NULL).
@@ -210,6 +213,8 @@ export const transactions = pgTable(
     bizUse: text("biz_use"),
     bizPct: smallint("biz_pct"),
     scheduleCLine: text("schedule_c_line"),
+    // 0008: the provider's transaction id for source_kind = 'bank' rows (unique per user when set).
+    providerTxnId: text("provider_txn_id"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -588,5 +593,43 @@ export const dealClicks = pgTable("deal_clicks", {
 export const dealDismissals = pgTable("deal_dismissals", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   offerId: uuid("offer_id").notNull().references(() => dealOffers.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+});
+
+// ---------------------------------------------------------------- bank linking (0008)
+
+export const BANK_PROVIDERS = ["teller", "plaid", "stripe"] as const;
+export const BANK_CONNECTION_STATUSES = ["active", "reauth", "revoked", "error"] as const;
+export type BankConnectionStatus = (typeof BANK_CONNECTION_STATUSES)[number];
+
+// One bank login (Teller enrollment / Plaid Item). The access token is
+// AES-256-GCM encrypted with DATA_KEY and never leaves lib/bank/db.ts.
+export const bankConnections = pgTable(
+  "bank_connections",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    providerItemId: text("provider_item_id").notNull(),
+    providerUserId: text("provider_user_id"),
+    institutionId: text("institution_id"),
+    institutionName: text("institution_name"),
+    accessTokenEnc: bytea("access_token_enc"),
+    keyVersion: smallint("key_version").notNull().default(1),
+    status: text("status").$type<BankConnectionStatus>().notNull().default("active"),
+    cursor: text("cursor"),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("bank_connections_provider_item").on(t.provider, t.providerItemId), index("bank_connections_user").on(t.userId)],
+);
+
+// Webhook idempotency: one row per provider event id.
+export const bankEvents = pgTable("bank_events", {
+  id: text("id").primaryKey(),
+  provider: text("provider").notNull(),
+  type: text("type").notNull(),
+  connectionId: uuid("connection_id"),
   createdAt: createdAt(),
 });

@@ -7,6 +7,9 @@ import { documents } from "../db/schema.js";
 import { env } from "../env.js";
 import { enqueueSafely } from "../lib/ingest/queue.js";
 import { startInsightsSweep } from "../lib/insights/sweep.js";
+import { bankModeNow } from "../lib/bank/config.js";
+import { staleConnectionIds } from "../lib/bank/db.js";
+import { enqueueBankSyncSafely } from "../lib/bank/queue.js";
 import * as activities from "./activities/index.js";
 import { temporalEnv } from "./env.js";
 
@@ -78,9 +81,26 @@ function startStuckSweep(): void {
   setInterval(tick, STUCK_SWEEP_MS).unref();
 }
 
+// 0008: daily safety net for bank connections (a missed webhook). Off → nothing runs.
+const BANK_SWEEP_MS = 6 * 60 * 60_000;
+function startBankSweep(): void {
+  if (bankModeNow() === "off") return;
+  const tick = () => {
+    void staleConnectionIds()
+      .then(async (ids) => {
+        for (const id of ids) await enqueueBankSyncSafely(id);
+        if (ids.length) console.log(`spendvault-worker: queued ${ids.length} bank sync(s)`);
+      })
+      .catch((err) => console.error("spendvault-worker: bank sweep failed", (err as Error).name));
+  };
+  tick();
+  setInterval(tick, BANK_SWEEP_MS).unref();
+}
+
 async function run() {
   startInsightsSweep();
   startStuckSweep();
+  startBankSweep();
   const connection = await NativeConnection.connect({ address: temporalEnv.address });
   try {
     const worker = await Worker.create({

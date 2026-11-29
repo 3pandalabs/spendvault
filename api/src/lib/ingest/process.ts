@@ -31,6 +31,7 @@ import { ALERT_MATCH_DAYS, pickAlertMatch, type MatchCandidate } from "./alertMa
 import type { ParseResult } from "./types.js";
 // Manual cash rows (source_kind 'manual') are in neither list: superseding never touches them.
 import { COVERING_KINDS, SUPERSEDABLE_KINDS } from "../manualTxn.js";
+import { BANK_KIND } from "../bank/dedupe.js";
 
 export type ProcessOptions = { password?: string; savePassword?: boolean };
 
@@ -156,7 +157,7 @@ async function extract(doc: DocRow, buf: Buffer, opts: ProcessOptions, homeCount
 
 // ---------------------------------------------------------------- categorize
 
-async function categorizeAll(userId: string, result: ParseResult) {
+export async function categorizeAll(userId: string, result: Pick<ParseResult, "txns">) {
   const rules = await db.select({ merchant: categoryRules.merchant, category: categoryRules.category }).from(categoryRules).where(eq(categoryRules.userId, userId));
   const map = new Map<string, Category>();
   for (const r of rules) if (isCategory(r.category)) map.set(r.merchant.toLowerCase(), r.category);
@@ -199,35 +200,43 @@ const ACCOUNT_MATCH = (alias: string, accountId: string | null, institution: str
 
 const kindList = (kinds: readonly string[]) => sql.join(kinds.map((k) => sql`${k}`), sql`, `);
 
-type Side = { amount: string; direction: string; postedOn: string; description: string; merchant: string };
+export type Side = { amount: string; direction: string; postedOn: string; description: string; merchant: string };
 
 /** Rows of `kinds` that could be the same purchase as `t` (amount, direction, ±ALERT_MATCH_DAYS, compatible account). */
-async function matchCandidates(tx: DbOrTx, userId: string, kinds: readonly string[], t: Side, accountId: string | null, institution: string, last4: string, uncoveredOnly: boolean, lock: boolean) {
-  const res = await tx.execute<{ id: string; posted_on: string; description_raw: string; merchant: string; last4: string | null }>(sql`
-    SELECT x.id, x.posted_on::text AS posted_on, x.description_raw, x.merchant, a.last4
+// `uncoveredFor`: only rows that don't already cover a row of that source kind
+// (one statement line covers one alert; a bank row covers at most one alert AND one statement line).
+export async function matchCandidates(tx: DbOrTx, userId: string, kinds: readonly string[], t: Side, accountId: string | null, institution: string, last4: string, uncoveredFor: string | null, lock: boolean) {
+  const res = await tx.execute<{ id: string; posted_on: string; description_raw: string; merchant: string; last4: string | null; source_kind: string }>(sql`
+    SELECT x.id, x.posted_on::text AS posted_on, x.description_raw, x.merchant, a.last4, x.source_kind
     FROM transactions x LEFT JOIN accounts a ON a.id = x.account_id
     WHERE x.user_id = ${userId} AND x.source_kind IN (${kindList(kinds)}) AND x.superseded_by IS NULL
       AND x.amount = ${t.amount}::numeric AND x.direction = ${t.direction}
       AND x.posted_on BETWEEN ${t.postedOn}::date - ${ALERT_MATCH_DAYS}::int AND ${t.postedOn}::date + ${ALERT_MATCH_DAYS}::int
       AND ${ACCOUNT_MATCH("x", accountId, institution, last4)}
-      ${uncoveredOnly ? sql`AND NOT EXISTS (SELECT 1 FROM transactions y WHERE y.user_id = ${userId} AND y.superseded_by = x.id)` : sql``}
+      ${uncoveredFor ? sql`AND NOT EXISTS (SELECT 1 FROM transactions y WHERE y.user_id = ${userId} AND y.superseded_by = x.id AND y.source_kind = ${uncoveredFor})` : sql``}
     ORDER BY abs(x.posted_on - ${t.postedOn}::date), x.created_at
     LIMIT 10
     ${lock ? sql`FOR UPDATE OF x SKIP LOCKED` : sql``}`);
-  return res.rows.map((r): MatchCandidate => ({ id: r.id, postedOn: r.posted_on, description: r.description_raw, merchant: r.merchant, last4: r.last4 || null }));
+  return res.rows.map((r): MatchCandidate & { kind: string } => ({ id: r.id, postedOn: r.posted_on, description: r.description_raw, merchant: r.merchant, last4: r.last4 || null, kind: r.source_kind }));
 }
 
 /** A new statement line replaces the purchase-alert row for the same purchase (lib/ingest/alertMatch.ts). */
 async function supersedeAlertFor(tx: DbOrTx, userId: string, stmt: Side & { id: string }, accountId: string | null, institution: string, last4: string) {
-  const cands = await matchCandidates(tx, userId, SUPERSEDABLE_KINDS, stmt, accountId, institution, last4, false, true);
+  const cands = await matchCandidates(tx, userId, SUPERSEDABLE_KINDS, stmt, accountId, institution, last4, null, true);
   const hit = pickAlertMatch({ postedOn: stmt.postedOn, description: stmt.description, merchant: stmt.merchant, last4: last4 || null }, cands);
   if (hit) await tx.execute(sql`UPDATE transactions SET superseded_by = ${stmt.id} WHERE id = ${hit} AND user_id = ${userId}`);
 }
 
-/** A new alert row arriving after its statement line is born superseded. */
+/** A new alert row arriving after its statement line (or bank row) is born superseded. */
 async function coveringStatementTxn(tx: DbOrTx, userId: string, t: Side, accountId: string | null, institution: string, last4: string): Promise<string | null> {
-  const cands = await matchCandidates(tx, userId, COVERING_KINDS, t, accountId, institution, last4, true, false);
+  const cands = await matchCandidates(tx, userId, COVERING_KINDS, t, accountId, institution, last4, "alert", false);
   return pickAlertMatch({ postedOn: t.postedOn, description: t.description, merchant: t.merchant, last4: last4 || null }, cands);
+}
+
+/** 0008: a statement/CSV line for a purchase a linked bank already synced is born superseded by the bank row. */
+async function coveringBankTxn(tx: DbOrTx, userId: string, kind: string, t: Side, accountId: string | null, institution: string, last4: string): Promise<string | null> {
+  const cands = await matchCandidates(tx, userId, [BANK_KIND], t, accountId, institution, last4, kind, false);
+  return cands.length ? pickAlertMatch({ postedOn: t.postedOn, description: t.description, merchant: t.merchant, last4: last4 || null }, cands) : null;
 }
 
 type Outcome = { txnCount: number; parsedCount: number; institution: string | null };
@@ -260,7 +269,10 @@ async function persist(doc: DocRow, ex: Extracted, user: typeof users.$inferSele
         const t = slice[j];
         const amount = toDbAmount(t.amount);
         const merchant = cats[i + j].merchant.slice(0, 80) || "Unknown";
-        const supersededBy = isAlert ? await coveringStatementTxn(tx, doc.userId, { amount, direction: t.direction, postedOn: t.postedOn, description: t.description, merchant }, accountId, institution, last4) : null;
+        const side = { amount, direction: t.direction, postedOn: t.postedOn, description: t.description, merchant };
+        const supersededBy = isAlert
+          ? await coveringStatementTxn(tx, doc.userId, side, accountId, institution, last4)
+          : await coveringBankTxn(tx, doc.userId, result.sourceKind, side, accountId, institution, last4);
         values.push({
           userId: doc.userId,
           accountId,

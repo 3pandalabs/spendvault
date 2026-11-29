@@ -49,7 +49,10 @@ export default function PrivacyPage() {
             We only see what you send us: emails your Gmail filter forwards, files and receipt photos you upload or share, and files you send on
             WhatsApp.
           </li>
-          <li>We never ask for, and never have, your bank or card login. We can&apos;t move money.</li>
+          <li>
+            We never ask for, and never have, your bank or card login. We can&apos;t move money. If you choose the optional bank connection,
+            you sign in with your bank through Teller, never through us; see <A href="#bank-connections">Bank connections</A>.
+          </li>
           <li>Original statement files and receipt images are encrypted while stored and deleted after we read them, unless you turn that off in Settings.</li>
           <li>PDF passwords are encrypted and never shown back to anyone, including you.</li>
           <li>
@@ -158,6 +161,22 @@ export default function PrivacyPage() {
           If you link WhatsApp, we store your phone number so we can match files you send to your account, plus the messages and files you
           send to our number.
         </p>
+        <H3 id="bank-connections">Bank connections (optional)</H3>
+        <p>
+          Some accounts can connect a bank or card account through <strong>Teller</strong> (Teller, Inc., USA), a bank-data provider. It&apos;s
+          optional and off unless you turn it on. You sign in with your bank in Teller&apos;s window, so your bank password goes to Teller
+          and your bank, never to us. Through Teller we receive your account names, type, currency and last 4 digits, and your posted
+          transactions (date, amount, description and the merchant or category Teller attaches). We store them like statement transactions,
+          and when the same purchase also arrives from a statement or alert email we keep one copy. It&apos;s read-only: we can&apos;t move money.
+        </p>
+        <UL>
+          <li>Teller gives us an access token for the connection. We encrypt it with AES-256-GCM before storing it and never show or log it.</li>
+          <li>
+            Disconnect at any time in Setup. That asks Teller to end our access and deletes our copy of the token. Transactions already
+            imported stay unless you delete them or your account.
+          </li>
+          <li>We never sell bank data, share it with advertisers or use it for lending decisions.</li>
+        </UL>
         <H3>Technical data</H3>
         <p>
           Standard server logs (IP address, browser type, timestamps, request paths) used for security and debugging. Our logs record ids and
@@ -167,7 +186,7 @@ export default function PrivacyPage() {
 
       <Section id="not-collect" title="3. What we never collect">
         <UL>
-          <li>Online or net banking, card or UPI login credentials, OTPs or PINs.</li>
+          <li>Online or net banking, card or UPI login credentials, OTPs or PINs (with a bank connection, those go to Teller and your bank, not us).</li>
           <li>Full card numbers (we keep only the last 4 digits printed on the statement).</li>
           <li>The rest of your inbox. Gmail forwards only emails that match the filter you create, and you can delete the filter at any time.</li>
           <li>Contacts, location or device data from your phone, or any photo other than the receipts you choose to take, upload or share.</li>
@@ -246,6 +265,10 @@ export default function PrivacyPage() {
             receives your email address and your payment details directly from you.
           </li>
           <li>
+            <strong>Teller, Inc.</strong> (USA): only if you connect a bank. Teller handles your bank sign-in and sends us your accounts
+            and transactions, read-only.
+          </li>
+          <li>
             <strong>Meta Platforms, Inc.</strong> (WhatsApp Business Platform): only if you link WhatsApp. Messages and files you send to our
             WhatsApp number pass through Meta.
           </li>
@@ -264,7 +287,10 @@ export default function PrivacyPage() {
       <Section id="security" title="7. How it's protected">
         <UL>
           <li>All traffic uses HTTPS.</li>
-          <li>PDF passwords and stored original documents, including receipt images, are encrypted with AES-256-GCM before they&apos;re written to disk.</li>
+          <li>
+            PDF passwords, bank connection tokens and stored original documents, including receipt images, are encrypted with AES-256-GCM
+            before they&apos;re written to disk.
+          </li>
           <li>
             Every request is checked against your account. Nobody else&apos;s account can reach your data, except household members you chose
             to share transactions with and an accountant you gave read-only access to your business-marked records.
