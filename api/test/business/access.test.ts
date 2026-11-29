@@ -55,6 +55,7 @@ beforeAll(async () => {
     import("../../src/routes/business.js"),
     import("../../src/routes/calculators.js"),
     import("../../src/routes/whatsapp.js"),
+    import("../../src/routes/dealsDb.js"),
   ]);
   for (const m of mods) for (const [k, fn] of Object.entries(m)) if (k.endsWith("Routes") && typeof fn === "function") await app.register(fn as never);
   await app.ready();

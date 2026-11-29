@@ -19,6 +19,8 @@ export function userView(u: UserRow) {
     digestMonthly: u.digestMonthly,
     businessMode: u.businessMode,
     businessName: u.businessName ?? null,
+    dealsHidden: u.dealsHidden,
+    dealsZip: u.dealsZip ?? null,
     createdAt: u.createdAt.toISOString(),
   };
 }

@@ -2,7 +2,7 @@
 
 import { BellOff, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
-import { delay, INSIGHT_TABS, SubTabs } from "@/components/app-ui";
+import { delay, InsightTabs } from "@/components/app-ui";
 import { AlertIcon, ALERT_ICON } from "@/components/bits";
 import { EmptyState, ErrorText, LoadError, Loading, PageHeader, Spinner } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -68,7 +68,7 @@ export default function AlertsPage() {
           </Button>
         }
       />
-      <SubTabs label="Insights" items={INSIGHT_TABS} />
+      <InsightTabs />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <label className="flex items-center gap-2 text-sm text-fg-muted">
           <input type="checkbox" className="size-4 accent-accent" checked={showDismissed} onChange={(e) => setShowDismissed(e.target.checked)} />

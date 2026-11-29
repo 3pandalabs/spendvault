@@ -17,6 +17,7 @@ const WHAT: Record<PlusFeature, string> = {
   tax_export: "The tax CSV",
   price_tracker: "The item price tracker",
   business: "Business mode",
+  deals: "Better deals", // free (lib/plan.ts), never shown as Plus
 };
 
 /** "This is part of SpendVault Plus" with a link to the Plan page. */

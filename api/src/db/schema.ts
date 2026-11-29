@@ -63,6 +63,9 @@ export const users = pgTable("users", {
   // 0006: business mode ("I run a business") + optional business name.
   businessMode: boolean("business_mode").notNull().default(false),
   businessName: text("business_name"),
+  // 0007: Better deals (lib/deals). Hidden = the user turned the feature off; ZIP optional (NULL = nationwide only).
+  dealsHidden: boolean("deals_hidden").notNull().default(false),
+  dealsZip: text("deals_zip"),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
@@ -549,3 +552,41 @@ export const accountantGrants = pgTable(
   },
   (t) => [index("accountant_grants_owner").on(t.ownerId), uniqueIndex("accountant_grants_token").on(t.tokenHash)],
 );
+
+// 0007: Better deals offer catalog (ops-managed), outbound click counts, per-user dismissals.
+export const dealOffers = pgTable(
+  "deal_offers",
+  {
+    id: id(),
+    slug: text("slug").notNull(),
+    category: text("category").notNull(), // lib/deals/bills.ts BILL_CATEGORIES
+    provider: text("provider").notNull(),
+    plan: text("plan").notNull(),
+    monthlyPrice: numeric("monthly_price", { precision: 10, scale: 2 }).notNull(),
+    currency: text("currency").notNull().default("USD"),
+    zips: text("zips").array(), // null = nationwide
+    providerUrl: text("provider_url").notNull(),
+    affiliateUrl: text("affiliate_url"),
+    network: text("network").notNull().default("none"), // impact | awin | cj | direct | none
+    disclosure: boolean("disclosure").notNull().default(true),
+    active: boolean("active").notNull().default(true),
+    priceAsOf: date("price_as_of", { mode: "string" }).notNull(),
+    notes: text("notes"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("deal_offers_slug").on(t.slug)],
+);
+
+export const dealClicks = pgTable("deal_clicks", {
+  id: id(), // random click id; the only value a partner ever sees (as a sub-id)
+  offerId: uuid("offer_id").notNull().references(() => dealOffers.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+export const dealDismissals = pgTable("deal_dismissals", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  offerId: uuid("offer_id").notNull().references(() => dealOffers.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+});

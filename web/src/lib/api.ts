@@ -30,6 +30,7 @@ import type {
   TransactionPatch,
   Currency,
   Dashboard,
+  Deals,
   Document,
   DocumentStatus,
   ExportData,
@@ -397,6 +398,14 @@ export const dismissAlert = (id: string) => call<void>(`/alerts/${enc(id)}/dismi
 export const recomputeAlerts = () => call<{ created: number }>("/alerts/recompute", { method: "POST" });
 export const getSavings = () => call<Savings>("/savings");
 export const getSubscriptions = () => call<Subscriptions>("/subscriptions");
+
+// ---- better deals (0007; 404 unless DEALS_ENABLED) ----
+
+export const getDeals = () => call<Deals>("/deals");
+export const dismissDeal = (offerId: string) => call<void>(`/deals/${encodeURIComponent(offerId)}/dismiss`, { method: "POST" });
+export const restoreDeals = () => call<void>("/deals/dismissals", { method: "DELETE" });
+/** Outbound partner link: the API counts the click, then redirects. */
+export const dealHref = (goPath: string) => `${API_URL}${goPath}`;
 
 // ---- budgets / net worth ----
 

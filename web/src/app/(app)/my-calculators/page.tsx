@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { INSIGHT_TABS, SubTabs } from "@/components/app-ui";
+import { InsightTabs } from "@/components/app-ui";
 import { Calculators } from "@/components/calculators";
 import { PageHeader, Skeleton } from "@/components/common";
 import { deleteScenario, errorMessage, getCalculatorPrefill, listScenarios, saveScenario } from "@/lib/api";
@@ -36,7 +36,7 @@ export default function MyCalculatorsPage() {
   return (
     <>
       <PageHeader eyebrow="Insights" title="Calculators" subtitle="FIRE, investing, loans and card payoff, filled in from your own spending, net worth and card statements." />
-      <SubTabs label="Insights" items={INSIGHT_TABS} />
+      <InsightTabs />
       {!ready ? (
         <Skeleton className="h-96 rounded-2xl" />
       ) : (

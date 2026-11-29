@@ -2,7 +2,7 @@
 
 import { PiggyBank, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { delay, Eyebrow, INSIGHT_TABS, parseAmount, ProgressBar, SubTabs } from "@/components/app-ui";
+import { delay, Eyebrow, InsightTabs, parseAmount, ProgressBar } from "@/components/app-ui";
 import { EmptyState, ErrorText, Field, LoadError, PageHeader, Panel, Skeleton, Spinner } from "@/components/common";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,7 +53,7 @@ export default function GoalsPage() {
           ) : null
         }
       />
-      <SubTabs label="Insights" items={INSIGHT_TABS} />
+      <InsightTabs />
       {goals.error ? (
         <LoadError error={goals.error} onRetry={goals.reload} />
       ) : !goals.data ? (
