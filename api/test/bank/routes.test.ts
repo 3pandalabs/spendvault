@@ -48,7 +48,8 @@ describe("gate: flag, allowlist, nonce", () => {
     expect(checkNonce(SECRET, BOB, n, now + 60_000)).toBe(false);
     expect(checkNonce(SECRET, ALICE, n, now + 31 * 60_000)).toBe(false);
     expect(checkNonce("other-secret-other-secret", ALICE, n, now)).toBe(false);
-    expect(checkNonce(SECRET, ALICE, `${n.slice(0, -1)}0`, now) && n.endsWith("0")).toBe(false);
+    const tampered = `${n.slice(0, -1)}${n.endsWith("0") ? "1" : "0"}`;
+    expect(checkNonce(SECRET, ALICE, tampered, now)).toBe(false);
   });
 });
 
