@@ -99,6 +99,14 @@ const schema = z.object({
   TELLER_KEY: optional,
   TELLER_WEBHOOK_SECRET: optional,
   TELLER_SIGNING_KEY: optional,
+  // Which provider NEW links use: stripe_fc | teller. Unset → stripe_fc when its keys are set, else teller.
+  BANK_PROVIDER: optional,
+  // Stripe Financial Connections (data only). A restricted TEST key (rk_test_/sk_test_) with
+  // Financial Connections + Customers write, its pk_test_ publishable key, and the signing
+  // secret of the /webhooks/stripe-fc endpoint. Live keys are refused unless STRIPE_ALLOW_LIVE=true.
+  STRIPE_FC_SECRET_KEY: optional,
+  STRIPE_FC_PUBLISHABLE_KEY: optional,
+  STRIPE_FC_WEBHOOK_SECRET: optional,
 
   GIT_COMMIT: optional,
   SOURCE_COMMIT: optional,

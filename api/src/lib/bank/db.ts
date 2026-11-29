@@ -15,7 +15,15 @@ import { categorizeAll, matchCandidates } from "../ingest/process.js";
 import { errKind, ingestLog } from "../ingest/log.js";
 import { BANK_KIND, bankFingerprint, inheritEdits, pickBankSupersedes } from "./dedupe.js";
 import { connectionView } from "./gate.js";
+import type { LinkSession, StripeFcProvider } from "./stripeFc.js";
 import { BankProviderError, type BankAccount, type BankProvider, type Enrollment } from "./types.js";
+
+/** A provider, or a lookup by bank_connections.provider (several providers can be live at once). */
+export type ProviderSource = BankProvider | null | ((name: string) => BankProvider | null);
+const resolve = (src: ProviderSource, name: string): BankProvider | null => {
+  const p = typeof src === "function" ? src(name) : src;
+  return p && p.name === name ? p : null;
+};
 
 type ConnRow = typeof bankConnections.$inferSelect;
 
@@ -103,9 +111,10 @@ export async function createConnection(userId: string, provider: BankProvider, e
 }
 
 /** Revokes at the provider (best effort) and deletes our row, so the token is gone either way. Synced transactions stay. */
-export async function deleteConnection(userId: string, conn: ConnRow, provider: BankProvider | null): Promise<{ providerRevoked: boolean }> {
+export async function deleteConnection(userId: string, conn: ConnRow, source: ProviderSource): Promise<{ providerRevoked: boolean }> {
   let providerRevoked = false;
-  if (conn.accessTokenEnc && provider && provider.name === conn.provider) {
+  const provider = resolve(source, conn.provider);
+  if (conn.accessTokenEnc && provider) {
     try {
       await provider.revoke(decryptString(conn.accessTokenEnc, env.DATA_KEY));
       providerRevoked = true;
@@ -125,10 +134,11 @@ export type SyncOutcome = { status: "ok" | "skipped" | "reauth" | "error"; added
 
 const todayUtc = () => new Date().toISOString().slice(0, 10);
 
-export async function syncConnection(connectionId: string, provider: BankProvider | null): Promise<SyncOutcome> {
+export async function syncConnection(connectionId: string, source: ProviderSource): Promise<SyncOutcome> {
   const none: SyncOutcome = { status: "skipped", added: 0, superseded: 0, removed: 0 };
   const [conn] = await db.select().from(bankConnections).where(eq(bankConnections.id, connectionId)).limit(1);
-  if (!conn || !conn.accessTokenEnc || conn.status === "revoked" || !provider || provider.name !== conn.provider) return none;
+  const provider = conn ? resolve(source, conn.provider) : null;
+  if (!conn || !conn.accessTokenEnc || conn.status === "revoked" || !provider) return none;
   const userId = conn.userId;
   const token = decryptString(conn.accessTokenEnc, env.DATA_KEY);
   let list: BankAccount[];
@@ -274,11 +284,18 @@ export async function claimBankEvent(id: string, provider: string, type: string)
   return rows.length > 0;
 }
 
+/** Connections a webhook item id names: the enrollment/session id itself, or (Stripe FC events name the ACCOUNT) a provider account id. */
+const itemMatch = (provider: string, itemId: string) =>
+  and(
+    eq(bankConnections.provider, provider),
+    or(
+      eq(bankConnections.providerItemId, itemId),
+      inArray(bankConnections.id, db.select({ id: accounts.bankConnectionId }).from(accounts).where(eq(accounts.providerAccountId, itemId))),
+    ),
+  );
+
 export async function connectionIdsForItem(provider: string, itemId: string): Promise<string[]> {
-  const rows = await db
-    .select({ id: bankConnections.id })
-    .from(bankConnections)
-    .where(and(eq(bankConnections.provider, provider), eq(bankConnections.providerItemId, itemId)));
+  const rows = await db.select({ id: bankConnections.id }).from(bankConnections).where(itemMatch(provider, itemId));
   return rows.map((r) => r.id);
 }
 
@@ -286,9 +303,33 @@ export async function markReauth(provider: string, itemId: string, reason: strin
   const rows = await db
     .update(bankConnections)
     .set({ status: "reauth", error: (reason ?? "disconnected").slice(0, 120) })
-    .where(and(eq(bankConnections.provider, provider), eq(bankConnections.providerItemId, itemId)))
+    .where(itemMatch(provider, itemId))
     .returning({ id: bankConnections.id });
   return rows.length;
+}
+
+// ---------------------------------------------------------------- Stripe FC account holder
+
+/** The caller's Stripe customer id (shared with Plus billing), or null. */
+export async function stripeCustomerOf(userId: string): Promise<string | null> {
+  const [u] = await db.select({ c: users.stripeCustomerId }).from(users).where(eq(users.id, userId)).limit(1);
+  return u?.c ?? null;
+}
+
+/** Starts a Financial Connections session for the caller; a customer created for it is saved (only where none was set). */
+export async function beginStripeLink(userId: string, provider: StripeFcProvider): Promise<LinkSession> {
+  const existing = await stripeCustomerOf(userId);
+  const s = await provider.createLinkSession({ userId, customerId: existing });
+  if (!existing) await db.update(users).set({ stripeCustomerId: s.customerId }).where(and(eq(users.id, userId), isNull(users.stripeCustomerId)));
+  return s;
+}
+
+/** Account deletion: revoke every connection at its provider first (stops Stripe FC billing). Best effort. */
+export async function revokeAllForUser(userId: string, source: ProviderSource): Promise<number> {
+  const rows = await db.select().from(bankConnections).where(eq(bankConnections.userId, userId));
+  let n = 0;
+  for (const r of rows) if ((await deleteConnection(userId, r, source)).providerRevoked) n++;
+  return n;
 }
 
 /** Active connections not synced in the last 20 h (the daily safety net if a webhook is missed). */

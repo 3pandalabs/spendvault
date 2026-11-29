@@ -770,7 +770,9 @@ export type AccountantInvitePreview = {
 };
 
 // ---- bank linking (0008, behind BANK_LINKING) ----
-export type BankConnectConfig = { provider: "teller"; applicationId: string; environment: "sandbox" | "development" | "production"; products: string[]; connectJs: string; nonce: string };
+export type BankConnectConfig =
+  | { provider: "teller"; applicationId: string; environment: "sandbox" | "development" | "production"; products: string[]; connectJs: string; nonce: string }
+  | { provider: "stripe"; publishableKey: string; connectJs: string; nonce: string };
 export type BankConnection = {
   id: string;
   provider: string;

@@ -51,7 +51,7 @@ export default function PrivacyPage() {
           </li>
           <li>
             We never ask for, and never have, your bank or card login. We can&apos;t move money. If you choose the optional bank connection,
-            you sign in with your bank through Teller, never through us; see <A href="#bank-connections">Bank connections</A>.
+            you sign in with your bank through Stripe or Teller, never through us; see <A href="#bank-connections">Bank connections</A>.
           </li>
           <li>Original statement files and receipt images are encrypted while stored and deleted after we read them, unless you turn that off in Settings.</li>
           <li>PDF passwords are encrypted and never shown back to anyone, including you.</li>
@@ -163,16 +163,24 @@ export default function PrivacyPage() {
         </p>
         <H3 id="bank-connections">Bank connections (optional)</H3>
         <p>
-          Some accounts can connect a bank or card account through <strong>Teller</strong> (Teller, Inc., USA), a bank-data provider. It&apos;s
-          optional and off unless you turn it on. You sign in with your bank in Teller&apos;s window, so your bank password goes to Teller
-          and your bank, never to us. Through Teller we receive your account names, type, currency and last 4 digits, and your posted
-          transactions (date, amount, description and the merchant or category Teller attaches). We store them like statement transactions,
-          and when the same purchase also arrives from a statement or alert email we keep one copy. It&apos;s read-only: we can&apos;t move money.
+          Some accounts can connect a bank or card account through a bank-data provider: <strong>Stripe Financial Connections</strong>{" "}
+          (Stripe, Inc., USA) or <strong>Teller</strong> (Teller, Inc., USA). Which one you see depends on your bank and on what we have
+          switched on. It&apos;s optional and off unless you turn it on. You sign in with your bank in the provider&apos;s window, so your bank
+          password goes to the provider and your bank, never to us. Through the provider we receive your account names, type, currency and
+          last 4 digits, your balances (Stripe), and your posted transactions (date, amount, description and any merchant or category the
+          provider attaches). We store them like statement transactions, and when the same purchase also arrives from a statement or alert
+          email we keep one copy. It&apos;s read-only: we ask only for transactions and balances, never for payment or account-owner details,
+          and we can&apos;t move money.
         </p>
         <UL>
-          <li>Teller gives us an access token for the connection. We encrypt it with AES-256-GCM before storing it and never show or log it.</li>
           <li>
-            Disconnect at any time in Setup. That asks Teller to end our access and deletes our copy of the token. Transactions already
+            Teller gives us an access token for the connection; with Stripe we keep the ids of the accounts you linked. We encrypt either
+            with AES-256-GCM before storing it and never show or log it. For Stripe we also create a Stripe customer record for your account
+            (no card or payment details), which Stripe needs to tie the connection to you.
+          </li>
+          <li>
+            Disconnect at any time in Setup. That asks the provider to end our access (with Stripe: stop the daily transaction updates and
+            disconnect each account) and deletes our copy of the token. Deleting your SpendVault account does the same. Transactions already
             imported stay unless you delete them or your account.
           </li>
           <li>We never sell bank data, share it with advertisers or use it for lending decisions.</li>
@@ -186,7 +194,7 @@ export default function PrivacyPage() {
 
       <Section id="not-collect" title="3. What we never collect">
         <UL>
-          <li>Online or net banking, card or UPI login credentials, OTPs or PINs (with a bank connection, those go to Teller and your bank, not us).</li>
+          <li>Online or net banking, card or UPI login credentials, OTPs or PINs (with a bank connection, those go to Stripe or Teller and your bank, not us).</li>
           <li>Full card numbers (we keep only the last 4 digits printed on the statement).</li>
           <li>The rest of your inbox. Gmail forwards only emails that match the filter you create, and you can delete the filter at any time.</li>
           <li>Contacts, location or device data from your phone, or any photo other than the receipts you choose to take, upload or share.</li>
@@ -261,8 +269,10 @@ export default function PrivacyPage() {
             models on our API data.
           </li>
           <li>
-            <strong>Stripe, Inc.</strong> (USA): only if you buy SpendVault Plus. Stripe takes the payment and manages the subscription; it
-            receives your email address and your payment details directly from you.
+            <strong>Stripe, Inc.</strong> (USA): only if you buy SpendVault Plus or connect a bank through Stripe Financial Connections.
+            For Plus, Stripe takes the payment and manages the subscription; it receives your email address and your payment details
+            directly from you. For a bank connection, Stripe handles your bank sign-in and sends us your accounts, balances and
+            transactions, read-only.
           </li>
           <li>
             <strong>Teller, Inc.</strong> (USA): only if you connect a bank. Teller handles your bank sign-in and sends us your accounts

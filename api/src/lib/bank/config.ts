@@ -1,9 +1,10 @@
-// Env → bank-linking config and provider. DB-free but env-bound (not pure).
+// Env → bank-linking config and providers. DB-free but env-bound (not pure).
 import { env } from "../../env.js";
-import { bankLinkingAllowed, bankMode, parseAllowlist, type BankMode } from "./gate.js";
+import { bankLinkingAllowed, bankMode, chooseProvider, parseAllowlist, type BankMode } from "./gate.js";
+import { createStripeFcProvider, fcKeysAllowed, STRIPE_JS, type StripeFcProvider } from "./stripeFc.js";
 import { createTellerProvider } from "./teller.js";
-import { httpsTransport, pemFromEnv } from "./transport.js";
-import type { BankProvider } from "./types.js";
+import { fetchTransport, httpsTransport, pemFromEnv } from "./transport.js";
+import type { BankProvider, BankProviderName } from "./types.js";
 
 export const bankModeNow = (): BankMode => bankMode(env.BANK_LINKING);
 const allowlist = parseAllowlist(env.BANK_PILOT_USERS);
@@ -16,20 +17,49 @@ export function tellerConfigured(): boolean {
   return env.TELLER_ENV === "sandbox" || Boolean(env.TELLER_CERT && env.TELLER_KEY);
 }
 
-let provider: BankProvider | null = null;
+/** Stripe FC has a usable secret + publishable key pair (TEST unless STRIPE_ALLOW_LIVE=true). */
+export function stripeFcConfigured(): boolean {
+  return Boolean(env.STRIPE_FC_SECRET_KEY && env.STRIPE_FC_PUBLISHABLE_KEY && fcKeysAllowed(env.STRIPE_FC_SECRET_KEY, env.STRIPE_FC_PUBLISHABLE_KEY, env.STRIPE_ALLOW_LIVE));
+}
 
-/** The configured provider, or null (routes answer 503 bank_unavailable). */
-export function bankProvider(): BankProvider | null {
+let teller: BankProvider | null = null;
+let stripe: StripeFcProvider | null = null;
+
+function tellerProvider(): BankProvider | null {
   if (!tellerConfigured()) return null;
-  provider ??= createTellerProvider({
+  teller ??= createTellerProvider({
     applicationId: env.TELLER_APP_ID,
     environment: env.TELLER_ENV,
     webhookSecrets: env.TELLER_WEBHOOK_SECRET.split(",").map((s) => s.trim()).filter(Boolean),
     signingKey: env.TELLER_SIGNING_KEY || null,
     transport: httpsTransport({ cert: pemFromEnv(env.TELLER_CERT), key: pemFromEnv(env.TELLER_KEY) }),
   });
-  return provider;
+  return teller;
 }
 
-/** What the web needs to open Teller Connect (public values only). */
-export const connectConfig = () => ({ provider: "teller" as const, applicationId: env.TELLER_APP_ID, environment: env.TELLER_ENV, products: ["transactions"] });
+export function stripeFcProvider(): StripeFcProvider | null {
+  if (!stripeFcConfigured()) return null;
+  stripe ??= createStripeFcProvider({ secretKey: env.STRIPE_FC_SECRET_KEY, webhookSecret: env.STRIPE_FC_WEBHOOK_SECRET, transport: fetchTransport() });
+  return stripe;
+}
+
+/** The provider a stored connection belongs to (sync, disconnect, webhooks). */
+export function providerByName(name: string): BankProvider | null {
+  if (name === "teller") return tellerProvider();
+  if (name === "stripe") return stripeFcProvider();
+  return null;
+}
+
+/** The provider NEW links use (BANK_PROVIDER), or null (routes answer 503 bank_unavailable). */
+export function bankProvider(): BankProvider | null {
+  const c = chooseProvider(env.BANK_PROVIDER, { stripe: stripeFcConfigured(), teller: tellerConfigured() });
+  return c ? providerByName(c) : null;
+}
+
+/** What the web needs to open the active provider's window (public values only). */
+export function connectConfig(p: BankProvider): Record<string, unknown> {
+  if (p.name === "stripe") return { provider: "stripe", publishableKey: env.STRIPE_FC_PUBLISHABLE_KEY, connectJs: STRIPE_JS };
+  return { provider: "teller", applicationId: env.TELLER_APP_ID, environment: env.TELLER_ENV, products: ["transactions"], connectJs: "https://cdn.teller.io/connect/connect.js" };
+}
+
+export type { BankProviderName };

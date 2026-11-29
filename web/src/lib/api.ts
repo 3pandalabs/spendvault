@@ -497,7 +497,8 @@ export const unlinkWhatsapp = () => call<void>("/whatsapp/link", { method: "DELE
 // ---- bank linking (0008, BANK_LINKING) ----
 
 export const getBankConfig = () => call<BankConnectConfig>("/bank/config");
-export const enrollBank = (nonce: string, enrollment: unknown) => call<BankConnection>("/bank/enroll", { method: "POST", body: { provider: "teller", nonce, enrollment } });
+export const enrollBank = (provider: BankConnectConfig["provider"], nonce: string, enrollment: unknown) => call<BankConnection>("/bank/enroll", { method: "POST", body: { provider, nonce, enrollment } });
+export const startBankSession = () => call<{ clientSecret: string }>("/bank/session", { method: "POST" });
 export const listBankConnections = () => call<{ connections: BankConnection[] }>("/bank/connections");
 export const deleteBankConnection = (id: string) => call<{ providerRevoked: boolean }>(`/bank/connections/${enc(id)}`, { method: "DELETE" });
 
