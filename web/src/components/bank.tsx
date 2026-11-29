@@ -1,15 +1,16 @@
 "use client";
 
-// "Connect your bank (beta)": Teller Connect + the connections list. Rendered
-// only when GET /me says features.bankLinking (the API's BANK_LINKING flag), and
-// Teller's script is loaded from its CDN only when the user clicks Connect.
+// "Connect your bank (beta)": the provider window GET /bank/config names (Stripe
+// Financial Connections or Teller Connect) + the connections list. Rendered only
+// when GET /me says features.bankLinking (the API's BANK_LINKING flag), and the
+// provider's script (js.stripe.com / cdn.teller.io) loads only when the user clicks Connect.
 
 import { Landmark, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ErrorText, Panel, Spinner } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { deleteBankConnection, enrollBank, errorMessage, getBankConfig, listBankConnections } from "@/lib/api";
+import { deleteBankConnection, enrollBank, errorMessage, getBankConfig, listBankConnections, startBankSession } from "@/lib/api";
 import { fmtTimestamp } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import type { BankConnection } from "@/lib/types";
@@ -24,15 +25,18 @@ type TellerSetup = {
   onSuccess: (enrollment: unknown) => void;
   onExit?: () => void;
 };
+type StripeFcResult = { financialConnectionsSession?: { id: string; accounts: unknown[] }; error?: { message?: string } };
+type StripeJs = { collectFinancialConnectionsAccounts: (o: { clientSecret: string }) => Promise<StripeFcResult> };
 declare global {
   interface Window {
     TellerConnect?: { setup: (o: TellerSetup) => TellerHandle };
+    Stripe?: (publishableKey: string) => StripeJs;
   }
 }
 
 let scriptPromise: Promise<void> | null = null;
 function loadConnect(src: string): Promise<void> {
-  if (window.TellerConnect) return Promise.resolve();
+  if (window.TellerConnect || (src.startsWith("https://js.stripe.com/") && window.Stripe)) return Promise.resolve();
   scriptPromise ??= new Promise<void>((resolve, reject) => {
     const s = document.createElement("script");
     s.src = src;
@@ -59,6 +63,11 @@ export function BankConnectCard() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
+  const saved = () => {
+    setNote("Connected. Your transactions will appear in a few minutes.");
+    list.reload();
+  };
+
   async function connect(enrollmentId?: string) {
     setError(null);
     setNote(null);
@@ -66,6 +75,22 @@ export function BankConnectCard() {
     try {
       const cfg = await getBankConfig();
       await loadConnect(cfg.connectJs);
+      if (cfg.provider === "stripe") {
+        if (!window.Stripe) throw new Error("The bank sign-in window didn't load. Try again.");
+        const { clientSecret } = await startBankSession();
+        const result = await window.Stripe(cfg.publishableKey).collectFinancialConnectionsAccounts({ clientSecret });
+        if (result.error) throw new Error(result.error.message || "The bank sign-in didn't finish. Try again.");
+        const session = result.financialConnectionsSession;
+        if (!session || !session.accounts.length) {
+          setBusy(null);
+          return; // closed the window without linking anything
+        }
+        setBusy("saving");
+        await enrollBank("stripe", cfg.nonce, { sessionId: session.id });
+        saved();
+        setBusy(null);
+        return;
+      }
       if (!window.TellerConnect) throw new Error("The bank sign-in window didn't load. Try again.");
       window.TellerConnect.setup({
         applicationId: cfg.applicationId,
@@ -75,11 +100,8 @@ export function BankConnectCard() {
         ...(enrollmentId ? { enrollmentId } : {}),
         onSuccess: (enrollment) => {
           setBusy("saving");
-          enrollBank(cfg.nonce, enrollment)
-            .then(() => {
-              setNote("Connected. Your transactions will appear in a few minutes.");
-              list.reload();
-            })
+          enrollBank("teller", cfg.nonce, enrollment)
+            .then(saved)
             .catch((e) => setError(errorMessage(e)))
             .finally(() => setBusy(null));
         },
@@ -123,7 +145,7 @@ export function BankConnectCard() {
         </div>
       </div>
       <ul className="mb-3 space-y-1 text-sm text-fg-muted">
-        <li>We never see your bank password: you sign in with your bank in Teller&apos;s window, not ours.</li>
+        <li>We never see your bank password: you sign in with your bank in Stripe&apos;s (or Teller&apos;s) secure window, not ours.</li>
         <li>Read-only: we can&apos;t move money.</li>
         <li>You can disconnect any time. Disconnecting deletes the connection; transactions already imported stay unless you delete them.</li>
       </ul>

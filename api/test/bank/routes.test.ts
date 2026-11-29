@@ -100,6 +100,13 @@ beforeAll(async () => {
       gateUser: async (id) => ({ id, email: `${id}@x.com` }),
       hasBankSync: async () => true,
       provider: () => provider,
+      providerFor: (name) => (name === "teller" ? provider : null),
+      connectConfig: () => ({ provider: "teller", applicationId: "", environment: "sandbox", products: ["transactions"], connectJs: "https://cdn.teller.io/connect/connect.js" }),
+      accountHolder: async () => null,
+      beginLink: async () => {
+        throw new Error("not stripe");
+      },
+      webhookSecretSet: () => true,
       nonceSecret: SECRET,
       list: async (userId) => (userId === ALICE ? [connectionView(conn)] : []),
       get: async (userId, id) => (userId === conn.userId && id === conn.id ? (conn as never) : null),

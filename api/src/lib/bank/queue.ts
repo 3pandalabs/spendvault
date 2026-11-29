@@ -3,13 +3,13 @@ import { env } from "../../env.js";
 import { getTemporalClient } from "../../temporal/client.js";
 import { temporalEnv } from "../../temporal/env.js";
 import { errKind, ingestLog } from "../ingest/log.js";
-import { bankProvider } from "./config.js";
+import { providerByName } from "./config.js";
 import { syncConnection } from "./db.js";
 
 export async function enqueueBankSync(connectionId: string): Promise<void> {
   if (env.PROCESS_INLINE) {
     setImmediate(() => {
-      syncConnection(connectionId, bankProvider()).catch((err) => ingestLog.error({ connectionId, err: errKind(err) }, "inline bank sync failed"));
+      syncConnection(connectionId, providerByName).catch((err) => ingestLog.error({ connectionId, err: errKind(err) }, "inline bank sync failed"));
     });
     return;
   }

@@ -86,3 +86,16 @@ export function publicError(code: string | null): string | null {
   if (code.includes("locked")) return "account_locked";
   return "sync_failed";
 }
+
+// BANK_PROVIDER: which provider NEW links use. stripe_fc | teller; unset → stripe_fc
+// when its keys are set, else teller. Existing connections always sync with their
+// own provider (bank_connections.provider), whatever this says.
+export type ProviderChoice = "stripe" | "teller" | null;
+
+export function chooseProvider(v: string | undefined | null, configured: { stripe: boolean; teller: boolean }): ProviderChoice {
+  const s = (v ?? "").trim().toLowerCase();
+  if (s === "stripe_fc" || s === "stripe") return configured.stripe ? "stripe" : null;
+  if (s === "teller") return configured.teller ? "teller" : null;
+  if (s) return null; // a typo never silently picks a provider
+  return configured.stripe ? "stripe" : configured.teller ? "teller" : null;
+}

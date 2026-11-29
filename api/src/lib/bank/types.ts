@@ -1,7 +1,7 @@
 // Provider-neutral bank linking. Pure module (no env/db).
 //
-// One BankProvider per aggregator (Teller first; Plaid / Stripe Financial
-// Connections can be added behind the same interface). Everything the rest of
+// One BankProvider per aggregator (Teller, Stripe Financial Connections; Plaid
+// could be added behind the same interface). Everything the rest of
 // the app sees is normalized here, so lib/bank/db.ts never branches on the
 // provider's JSON.
 
@@ -86,7 +86,8 @@ export class BankProviderError extends Error {
 export interface BankProvider {
   readonly name: BankProviderName;
   /** Validates the widget's success payload (and its signature when the provider signs it). Throws on anything off. */
-  exchangeEnrollment(payload: unknown, ctx: { nonce: string | null }): Promise<Enrollment>;
+  /** accountHolder = the caller's provider-side holder id (Stripe customer), when the provider binds sessions to one. */
+  exchangeEnrollment(payload: unknown, ctx: { nonce: string | null; accountHolder?: string | null }): Promise<Enrollment>;
   listAccounts(accessToken: string): Promise<BankAccount[]>;
   /** Transactions since `cursor` (null = first sync). `today` is UTC YYYY-MM-DD. */
   syncTransactions(accessToken: string, cursor: string | null, today: string, accounts?: BankAccount[]): Promise<SyncResult>;

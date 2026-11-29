@@ -38,3 +38,11 @@ export function httpsTransport(opts: { cert?: string | null; key?: string | null
       r.end();
     });
 }
+
+/** Plain fetch transport (Stripe: no client certificate). Never logs: headers carry the API key. */
+export function fetchTransport(timeoutMs = 30_000): Transport {
+  return async (req: HttpRequest) => {
+    const res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, signal: AbortSignal.timeout(timeoutMs) });
+    return { status: res.status, body: await res.text() };
+  };
+}
