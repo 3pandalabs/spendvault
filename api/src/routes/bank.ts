@@ -58,7 +58,11 @@ const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "not_fou
 const enrollLimiter = keyedLimiter(10, 60 * 60_000);
 
 export function makeBankRoutes(deps: BankRouteDeps) {
-  /** preHandler after requireAuth: off / not allowlisted → 404 (the feature doesn't exist for them); not Plus → 402. */
+  /** onRequest (before auth, body parsing and validation): BANK_LINKING off → 404 for everyone, anonymous included. */
+  const dark = async (_req: FastifyRequest, reply: FastifyReply) => {
+    if (deps.mode() === "off") return notFound(reply);
+  };
+  /** preHandler after requireAuth: not allowlisted → 404 (the feature doesn't exist for them); not Plus → 402. */
   const gate = async (req: FastifyRequest, reply: FastifyReply) => {
     if (!req.userId) return;
     if (deps.mode() === "off") return notFound(reply);
@@ -72,7 +76,7 @@ export function makeBankRoutes(deps: BankRouteDeps) {
     const pre = [requireAuth, gate];
 
     // What the web needs to open Teller Connect: public app id + environment + a fresh nonce.
-    app.get("/bank/config", { preHandler: pre }, async (req, reply) => {
+    app.get("/bank/config", { onRequest: dark, preHandler: pre }, async (req, reply) => {
       if (!deps.provider()) return reply.code(503).send({ error: "bank_unavailable", code: "UNAVAILABLE" });
       return { ...connectConfig(), connectJs: TELLER_CONNECT_JS, nonce: makeNonce(deps.nonceSecret, req.userId!) };
     });
@@ -80,6 +84,7 @@ export function makeBankRoutes(deps: BankRouteDeps) {
     app.post(
       "/bank/enroll",
       {
+        onRequest: dark,
         preHandler: pre,
         schema: { body: z.object({ provider: z.literal("teller"), nonce: z.string().max(200), enrollment: z.record(z.unknown()) }).strict() },
       },
@@ -115,9 +120,9 @@ export function makeBankRoutes(deps: BankRouteDeps) {
       },
     );
 
-    app.get("/bank/connections", { preHandler: pre }, async (req) => ({ connections: await deps.list(req.userId!) }));
+    app.get("/bank/connections", { onRequest: dark, preHandler: pre }, async (req) => ({ connections: await deps.list(req.userId!) }));
 
-    app.delete("/bank/connections/:id", { preHandler: pre, schema: { params: z.object({ id: z.string().uuid() }) } }, async (req, reply) => {
+    app.delete("/bank/connections/:id", { onRequest: dark, preHandler: pre, schema: { params: z.object({ id: z.string().uuid() }) } }, async (req, reply) => {
       const userId = req.userId!;
       const conn = await deps.get(userId, req.params.id);
       if (!conn) return notFound(reply);
@@ -128,8 +133,7 @@ export function makeBankRoutes(deps: BankRouteDeps) {
     await fastify.register(async (hooks) => {
       hooks.addContentTypeParser("application/json", { parseAs: "string" }, (_req: FastifyRequest, body: string, done: (err: Error | null, body?: string) => void) => done(null, body));
 
-      hooks.post("/webhooks/teller", async (req, reply) => {
-        if (deps.mode() === "off") return notFound(reply);
+      hooks.post("/webhooks/teller", { onRequest: dark }, async (req, reply) => {
         const provider = deps.provider();
         if (!provider || !env.TELLER_WEBHOOK_SECRET) return reply.code(503).send({ error: "bank_unavailable" });
         const raw = req.body;

@@ -138,6 +138,10 @@ describe("bank routes", () => {
     }
     expect((await app.inject({ method: "POST", url: "/bank/enroll", headers: as(ALICE), payload: { provider: "teller", nonce: "x", enrollment: {} } })).statusCode).toBe(404);
     expect((await webhook(JSON.stringify(WEBHOOK_TXNS))).statusCode).toBe(404);
+    // Anonymous and malformed requests too: the routes don't exist while dark (no 401/400 leak).
+    expect((await app.inject({ method: "GET", url: "/bank/connections" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: "/bank/enroll", payload: { junk: true } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: "/bank/connections/not-a-uuid" })).statusCode).toBe(404);
   });
 
   it("anonymous → 401; pilot without the allowlist → 404", async () => {
