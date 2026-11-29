@@ -17,7 +17,7 @@ describe("manual cash transactions", () => {
     expect(SUPERSEDABLE_KINDS).not.toContain(MANUAL);
     expect(COVERING_KINDS).not.toContain(MANUAL);
     expect(SUPERSEDABLE_KINDS).toEqual(["alert"]);
-    expect(COVERING_KINDS).toEqual(["statement", "csv"]);
+    expect(COVERING_KINDS).toEqual(["statement", "csv", "bank"]); // 0008: a bank-synced row covers alerts too
   });
 
   it("fingerprints are namespaced and unique, so a statement line never collides", () => {

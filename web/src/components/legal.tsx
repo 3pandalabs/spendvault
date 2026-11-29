@@ -94,8 +94,12 @@ export function Section({ id, title, children }: { id: string; title: string; ch
   );
 }
 
-export function H3({ children }: { children: React.ReactNode }) {
-  return <h3 className="mt-8 mb-2 text-base font-semibold text-zinc-200">{children}</h3>;
+export function H3({ children, id }: { children: React.ReactNode; id?: string }) {
+  return (
+    <h3 id={id} className="mt-8 mb-2 scroll-mt-24 text-base font-semibold text-zinc-200">
+      {children}
+    </h3>
+  );
 }
 
 export function UL({ children }: { children: React.ReactNode }) {

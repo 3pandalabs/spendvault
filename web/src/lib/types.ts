@@ -60,8 +60,8 @@ export type Me = User & {
   whatsapp: { available: boolean; linkedPhone: string | null; number: string | null };
   setup: { hasDocuments: boolean; hasPasswords: boolean; forwardingConfirmed: boolean };
   llmEnabled: boolean;
-  /** Server feature flags. deals = DEALS_ENABLED (off by default). */
-  features?: { household: boolean; deals?: boolean };
+  /** Server feature flags. deals = DEALS_ENABLED (off by default); bankLinking = the API's BANK_LINKING flag lets this user see "Connect your bank (beta)". */
+  features?: { household: boolean; deals?: boolean; bankLinking?: boolean };
   household?: { id: string; name: string; memberCount: number } | null;
   /** Effective plan: always "plus" while billing is off. */
   plan?: Plan;
@@ -71,7 +71,7 @@ export type Me = User & {
 };
 
 export type Plan = "free" | "plus";
-export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals";
+export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals" | "bank_sync";
 export type BillingState = {
   enabled: boolean;
   status: string | null;
@@ -767,4 +767,17 @@ export type AccountantInvitePreview = {
   businessName: string | null;
   ownerName: string | null;
   email: string | null;
+};
+
+// ---- bank linking (0008, behind BANK_LINKING) ----
+export type BankConnectConfig = { provider: "teller"; applicationId: string; environment: "sandbox" | "development" | "production"; products: string[]; connectJs: string; nonce: string };
+export type BankConnection = {
+  id: string;
+  provider: string;
+  institutionName: string | null;
+  status: "active" | "reauth" | "revoked" | "error";
+  lastSyncedAt: string | null;
+  error: "reconnect_needed" | "account_locked" | "sync_failed" | null;
+  createdAt: string;
+  accounts: Array<{ id: string; label: string | null; kind: string; last4: string }>;
 };

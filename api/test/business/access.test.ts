@@ -52,6 +52,7 @@ beforeAll(async () => {
     import("../../src/routes/planning.js"),
     import("../../src/routes/tools.js"),
     import("../../src/routes/billing.js"),
+    import("../../src/routes/bank.js"),
     import("../../src/routes/business.js"),
     import("../../src/routes/calculators.js"),
     import("../../src/routes/whatsapp.js"),

@@ -22,6 +22,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ACCOUNT_TABS, SubTabs } from "@/components/app-ui";
 import { AddReceiptButton } from "@/components/receipts";
+import { BankConnectCard } from "@/components/bank";
 import { CopyButton, ErrorText, Field, LoadError, Loading, Panel, PageHeader, Spinner, selectClass } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -150,6 +151,8 @@ export default function SetupPage() {
         <ForwardingCard />
         <PurchaseAlertsCard />
         <StatementsCard />
+        {/* 0008: only when the API's BANK_LINKING flag allows this user (off by default → nothing renders). */}
+        {me.features?.bankLinking ? <BankConnectCard /> : null}
         <ReceiptsCard />
         <PasswordsCard />
         <WhatsappCard />

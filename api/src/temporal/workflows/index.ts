@@ -14,3 +14,13 @@ const { processDocumentActivity } = proxyActivities<typeof acts>({
 export async function processDocumentWorkflow(input: ProcessDocumentInput): Promise<void> {
   await processDocumentActivity(input);
 }
+
+// 0008: one bank sync per connection (id `bank-<connectionId>`), on enroll, on webhook and daily.
+const { bankSyncActivity } = proxyActivities<typeof acts>({
+  startToCloseTimeout: "10 minutes",
+  retry: { maximumAttempts: 4, initialInterval: "30 seconds", backoffCoefficient: 4 },
+});
+
+export async function bankSyncWorkflow(input: { connectionId: string }): Promise<string> {
+  return bankSyncActivity(input);
+}

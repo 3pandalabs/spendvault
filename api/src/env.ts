@@ -84,6 +84,21 @@ const schema = z.object({
   DEALS_MIN_MONTHLY_SAVINGS: z.coerce.number().min(0).default(5),
   // Bearer token for the ops catalog (GET/PUT /ops/deals/offers). Unset → 503.
   DEALS_ADMIN_TOKEN: optional,
+  // Bank linking (0008, lib/bank). Shipped dark: BANK_LINKING off (default) → /bank/* and
+  // /webhooks/teller are 404 and the web shows nothing. pilot → only BANK_PILOT_USERS
+  // (user ids or emails, comma-separated). on → every Plus user. Set identically on api + worker.
+  BANK_LINKING: optional,
+  BANK_PILOT_USERS: optional,
+  // Teller (teller.io). TELLER_CERT / TELLER_KEY = the mTLS client certificate + private key
+  // (PEM with real or escaped newlines, or base64), required outside sandbox. TELLER_WEBHOOK_SECRET may hold
+  // several comma-separated secrets during rotation. TELLER_SIGNING_KEY (optional) = the
+  // token signing public key; when set, enrollments must carry a valid Connect signature.
+  TELLER_APP_ID: optional,
+  TELLER_ENV: z.enum(["sandbox", "development", "production"]).default("sandbox"),
+  TELLER_CERT: optional,
+  TELLER_KEY: optional,
+  TELLER_WEBHOOK_SECRET: optional,
+  TELLER_SIGNING_KEY: optional,
 
   GIT_COMMIT: optional,
   SOURCE_COMMIT: optional,

@@ -1,4 +1,5 @@
 import { forwardingAddressFor } from "../lib/inbound.js";
+import { bankAllowedFor, tellerConfigured } from "../lib/bank/config.js";
 import { and, desc, eq, gt, isNull, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -62,7 +63,8 @@ async function meView(u: UserRow) {
     setup: { hasDocuments, hasPasswords, forwardingConfirmed },
     llmEnabled: Boolean(env.ANTHROPIC_API_KEY),
     ...billingSummary(u),
-    features: { household: householdEnabled(), deals: env.DEALS_ENABLED },
+    // bankLinking: BANK_LINKING lets this user see "Connect your bank" (lib/bank/gate.ts) and a provider is configured.
+    features: { household: householdEnabled(), deals: env.DEALS_ENABLED, bankLinking: bankAllowedFor({ id: u.id, email: u.email }) && tellerConfigured() },
     household: await householdSummary(u.id),
     // Businesses that shared read-only access with this user (the "Viewing <business>" switcher).
     accountantClients: await clientCount(u.id),

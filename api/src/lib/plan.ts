@@ -13,7 +13,7 @@
 export const PLANS = ["free", "plus"] as const;
 export type Plan = (typeof PLANS)[number];
 
-export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals"] as const;
+export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals", "bank_sync"] as const;
 export type PlusFeature = (typeof PLUS_FEATURES)[number];
 
 /** The split. `plus` = needs SpendVault Plus when billing is on. */
@@ -29,6 +29,8 @@ export const FEATURE_PLANS: Record<PlusFeature, { plan: Plan; label: string }> =
   // reaches every user. Still hidden for everyone while DEALS_ENABLED is off.
   deals: { plan: "free", label: "Better deals: cheaper plans for your bills" },
   business: { plan: "plus", label: "Business mode: business/personal marking, Schedule C summary, QuickBooks/Xero/accountant exports, read-only accountant access" },
+  // 0008, shipped dark behind BANK_LINKING (planned as "Plus + Bank sync", $49/yr, when billing is on).
+  bank_sync: { plan: "plus", label: "Connect your bank (beta): optional read-only sync" },
 };
 
 /** What Free keeps (copy for the Plan page; never gated). */
