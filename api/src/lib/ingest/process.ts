@@ -261,6 +261,10 @@ async function persist(doc: DocRow, ex: Extracted, user: typeof users.$inferSele
       accountId = acct.id;
     }
     const isAlert = result.sourceKind === "alert";
+    // 0008: only users with bank-synced rows pay for the bank-match query per line.
+    const hasBankRows = isAlert
+      ? false
+      : Boolean((await tx.execute<{ e: boolean }>(sql`SELECT EXISTS (SELECT 1 FROM transactions WHERE user_id = ${doc.userId} AND source_kind = ${BANK_KIND}) AS e`)).rows[0]?.e);
     const fps = fingerprints(accountId, result.txns, isAlert ? "alert" : "statement");
     for (let i = 0; i < result.txns.length; i += 200) {
       const slice = result.txns.slice(i, i + 200);
@@ -272,7 +276,9 @@ async function persist(doc: DocRow, ex: Extracted, user: typeof users.$inferSele
         const side = { amount, direction: t.direction, postedOn: t.postedOn, description: t.description, merchant };
         const supersededBy = isAlert
           ? await coveringStatementTxn(tx, doc.userId, side, accountId, institution, last4)
-          : await coveringBankTxn(tx, doc.userId, result.sourceKind, side, accountId, institution, last4);
+          : hasBankRows
+            ? await coveringBankTxn(tx, doc.userId, result.sourceKind, side, accountId, institution, last4)
+            : null;
         values.push({
           userId: doc.userId,
           accountId,
