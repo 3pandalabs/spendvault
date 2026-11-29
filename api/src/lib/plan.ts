@@ -13,7 +13,7 @@
 export const PLANS = ["free", "plus"] as const;
 export type Plan = (typeof PLANS)[number];
 
-export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business"] as const;
+export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals"] as const;
 export type PlusFeature = (typeof PLUS_FEATURES)[number];
 
 /** The split. `plus` = needs SpendVault Plus when billing is on. */
@@ -25,6 +25,9 @@ export const FEATURE_PLANS: Record<PlusFeature, { plan: Plan; label: string }> =
   unlimited_goals: { plan: "plus", label: "Unlimited savings goals" },
   tax_export: { plan: "plus", label: "Tax CSV export" },
   price_tracker: { plan: "plus", label: "Item price tracker" },
+  // FREE on purpose: Better deals earns from partner commissions, not the user, so it
+  // reaches every user. Still hidden for everyone while DEALS_ENABLED is off.
+  deals: { plan: "free", label: "Better deals: cheaper plans for your bills" },
   business: { plan: "plus", label: "Business mode: business/personal marking, Schedule C summary, QuickBooks/Xero/accountant exports, read-only accountant access" },
 };
 

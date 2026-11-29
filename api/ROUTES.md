@@ -29,7 +29,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
     whatsapp: { available: boolean, linkedPhone: string|null, number: string|null },
     setup: { hasDocuments: boolean, hasPasswords: boolean, forwardingConfirmed: boolean },
     llmEnabled: boolean,
-    features: { household: boolean },     // HOUSEHOLD_ENABLED (on unless "false")
+    features: { household: boolean, deals: boolean },  // HOUSEHOLD_ENABLED (on unless "false"); DEALS_ENABLED (off unless "on")
     household: { id, name, memberCount }|null,
     accountantClients: number,             // businesses that gave this user read-only accountant access (0006)
     plan: "free"|"plus",                   // effective plan: always "plus" while BILLING=off (0004)
@@ -38,7 +38,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
       features: Record<PlusFeature, boolean>, limits: { budgets: number|null, goals: number|null } }
   }
   ```
-- `PATCH /me` `{ displayName?, alertEmails?, deleteOriginals?, baseCurrency? ("USD"|"INR"), monthlyBudget?: number|null, timezone?: string|null, digestWeekly?: boolean, digestMonthly?: boolean, businessMode?: boolean, businessName?: string|null (≤ 80) }` → `Me` (`monthlyBudget` 0/null clears it; an unknown `timezone` → 400)
+- `PATCH /me` `{ displayName?, alertEmails?, deleteOriginals?, baseCurrency? ("USD"|"INR"), monthlyBudget?: number|null, timezone?: string|null, digestWeekly?: boolean, digestMonthly?: boolean, businessMode?: boolean, businessName?: string|null (≤ 80), dealsHidden?: boolean, dealsZip?: string|null (5 digits) }` → `Me` (`monthlyBudget` 0/null clears it; an unknown `timezone` → 400)
 - `DELETE /me` `{ password }` → 204. Cancels any Stripe subscription (best effort), leaves any household, then deletes the user and ALL their data (cascade). 401 `invalid_credentials`.
 - `GET /me/export` → `{ transactions: Transaction[], accounts: Account[], alerts: Alert[], receipts: Array<Receipt & { items: ReceiptItem[] }>, splits, refunds, goals, categoryRules, calculatorScenarios }` (JSON download of everything parsed; always free)
 - `GET /me/export/transactions.csv` → `text/csv` (UTF-8 BOM, CRLF): `date, merchant, description, category, amount, direction, signed_amount, currency, account, source, tags, note, receipt_id, transaction_id` (non-superseded, newest first). Text cells starting with `= + - @` get a leading `'` (no formula injection).
@@ -182,6 +182,23 @@ Plus = Stripe status `active`, `trialing` or `past_due` (and not > 3 days past `
       cancel: { name, url, note? }|null }> }   // official account/help page (insights/cancelLinks.ts); we never cancel for the user
   ```
   Active recurring charges (same merchant, regular interval, similar amount; `lib/insights/recurring.ts`) in subscription-like categories, biggest monthly cost first. `nextExpectedOn` = last charge + one cadence step (monthly keeps the day of month). `isNew` = first charge ≤ 75 days ago.
+
+## Better deals (0007; every user route **404 unless `DEALS_ENABLED=on`**, default off)
+Free feature (`deals` is `plan: "free"` in `lib/plan.ts`: it earns from partner commissions, not the user). Bills come from `lib/deals/bills.ts` (merchant rules + amounts on recurring charges; metered energy/gas via a ≥2-month fallback), offers from `deal_offers`, matching in `lib/deals/match.ts`. Ranked by the user's monthly savings only (never commission). Insurance is detected but never matched in v1 (licensing; see the idea file).
+- `GET /deals` →
+  ```
+  { currency, zip: string|null, minMonthlySavings, labels: Record<BillCategory,string>, hidden: boolean,
+    bills: Array<{ category: "internet"|"mobile"|"energy"|"gas"|"insurance"|"streaming", provider, merchant, monthlyCost,
+      confidence /*0..1*/, kind: "auto"|"home"|"renters"|null, lastChargedOn, occurrences, matchable: boolean,
+      deals: Array<{ offerId, provider, plan, monthlyPrice, monthlySavings, yearlySavings, priceAsOf, notes, nationwide, sponsored,
+        goPath /* "/go/deal/<offerId>?t=<opaque token>" */ }> /* ≤3, savings ≥ DEALS_MIN_MONTHLY_SAVINGS (default 5) */ }>,
+    totals: { monthly, yearly, billsWithDeals } }   // best deal per bill
+  ```
+  `hidden: true` (user turned deals off: `PATCH /me { dealsHidden: true }`) → `bills: []`. No ZIP (`dealsZip`) → nationwide offers only; offer `zips` entries are 5-digit ZIPs or 3-digit prefixes. Offers from the user's current provider are never shown.
+- `POST /deals/:offerId/dismiss` → 204 (404 unknown offer) · `DELETE /deals/dismissals` → 204 (show dismissed offers again)
+- `GET /go/deal/:offerId?t=` (no bearer: a plain browser navigation) → **302** to the offer's `affiliate_url` (`{click_id}` replaced by a random click id, the only id a partner sees) or its plain `provider_url`; `Referrer-Policy: no-referrer`, `Cache-Control: no-store`. A valid `t` (AES-GCM with DATA_KEY: user + offer + 7-day expiry, `lib/deals/clickToken.ts`) logs one `deal_clicks` row (click id, offer, user, time); missing/forged `t` still redirects but isn't counted. Unknown/inactive offer → 404.
+- Ops catalog (Bearer `DEALS_ADMIN_TOKEN`; 503 if unset, 401 if wrong; works with the flag off so offers can be prepared):
+  `GET /ops/deals/offers` → `{ enabled, items: Offer[] }` · `PUT /ops/deals/offers` (upsert by `slug`) body `{ slug, category, provider, plan, monthlyPrice, currency?="USD", zips?: string[]|null, providerUrl (https), affiliateUrl?: https|null, network?: "impact"|"awin"|"cj"|"direct"|"none", disclosure?=true, active?=true, priceAsOf, notes? }` (strict) → `Offer`.
 
 ## Budgets
 `BudgetLine = { category, label, budget, spent, remaining, progress, status: "ok"|"near"|"over", rolledOver, available, rollover: Rollover }` (near ≥ 80%; spent uses the dashboard rules; `available = budget + rolledOver` and `remaining`/`progress`/`status` measure against it)

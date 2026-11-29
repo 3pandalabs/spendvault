@@ -128,6 +128,8 @@ export default function SettingsPage() {
         </Panel>
         <ErrorText>{error}</ErrorText>
 
+        {me.features?.deals ? <DealsSettings /> : null}
+
         <RulesPanel />
         <ExportPanel />
         <DeletePanel
@@ -391,6 +393,63 @@ function DeletePanel({ onDeleted }: { onDeleted: () => void }) {
           </div>
         </form>
       )}
+    </Panel>
+  );
+}
+
+/** Better deals (0007): show/hide the feature and an optional ZIP. Only rendered while DEALS_ENABLED is on. */
+function DealsSettings() {
+  const { me, setMe } = useSession();
+  const [zip, setZip] = useState(me.dealsZip ?? "");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const clean = zip.trim();
+  const valid = clean === "" || /^\d{5}$/.test(clean);
+
+  async function save(key: string, b: MePatch) {
+    setBusy(key);
+    setError(null);
+    setSaved(false);
+    try {
+      setMe(await updateMe(b));
+      if (key === "zip") setSaved(true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Panel>
+      <PanelTitle>Better deals</PanelTitle>
+      <Toggle
+        id="deals-show"
+        label="Show better deals on my bills"
+        description="Cheaper internet, mobile and energy plans based on bills we find in your statements. Matching happens inside SpendVault; partners learn nothing unless you click an offer and sign up. Offers are sponsored and we may earn a commission."
+        checked={!me.dealsHidden}
+        disabled={busy === "hidden"}
+        onChange={(v) => save("hidden", { dealsHidden: !v })}
+      />
+      {!me.dealsHidden ? (
+        <form
+          className="mt-2 flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) void save("zip", { dealsZip: clean || null });
+          }}
+        >
+          <Field label="ZIP code (optional)" htmlFor="deals-zip" className="min-w-0 flex-1" hint="Only used to pick regional plans. Never sent to partners. Leave empty for nationwide plans only.">
+            <Input id="deals-zip" inputMode="numeric" maxLength={5} value={zip} onChange={(e) => setZip(e.target.value.replace(/\D/g, ""))} />
+          </Field>
+          <Button type="submit" variant="outline" disabled={!valid || busy === "zip" || clean === (me.dealsZip ?? "")}>
+            {busy === "zip" ? <Spinner /> : null} Save
+          </Button>
+        </form>
+      ) : null}
+      {saved ? <p className="mt-2 text-sm text-down">Saved.</p> : null}
+      <ErrorText>{error}</ErrorText>
     </Panel>
   );
 }

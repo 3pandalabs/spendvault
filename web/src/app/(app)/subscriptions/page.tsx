@@ -3,7 +3,7 @@
 import { CalendarClock, ExternalLink, Repeat, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { delay, Eyebrow, INSIGHT_TABS, InfoTip, SubTabs } from "@/components/app-ui";
+import { delay, Eyebrow, InfoTip, InsightTabs } from "@/components/app-ui";
 import { CategoryChip } from "@/components/bits";
 import { EmptyState, LoadError, PageHeader, Panel, PanelTitle, Skeleton } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +20,7 @@ export default function SubscriptionsPage() {
   return (
     <>
       <PageHeader eyebrow="Insights" title="Subscriptions" subtitle="Everything that charges you on repeat, and when it charges next." />
-      <SubTabs label="Insights" items={INSIGHT_TABS} />
+      <InsightTabs />
       {subs.error ? (
         <LoadError error={subs.error} onRetry={subs.reload} />
       ) : !subs.data ? (

@@ -2,7 +2,7 @@
 
 import { Gauge, Pencil, Plus, Repeat, Sparkles, Trash2, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
-import { delay, Eyebrow, INSIGHT_TABS, InfoTip, parseAmount, ProgressBar, SubTabs } from "@/components/app-ui";
+import { delay, Eyebrow, InfoTip, InsightTabs, parseAmount, ProgressBar } from "@/components/app-ui";
 import { CategoryChip } from "@/components/bits";
 import { EmptyState, ErrorText, LoadError, PageHeader, Panel, PanelTitle, selectClass, Skeleton, Spinner, Toggle } from "@/components/common";
 import { PlusRequiredNote } from "@/components/plus";
@@ -19,7 +19,7 @@ export default function BudgetsPage() {
   return (
     <>
       <PageHeader eyebrow="Insights" title="Budgets" subtitle="Set a monthly limit per category and see how this month is going." />
-      <SubTabs label="Insights" items={INSIGHT_TABS} />
+      <InsightTabs />
       {budgets.error ? (
         <LoadError error={budgets.error} onRetry={budgets.reload} />
       ) : !budgets.data ? (

@@ -47,6 +47,9 @@ export type User = {
   /** 0006 business mode ("I run a business"). */
   businessMode?: boolean;
   businessName?: string | null;
+  /** 0007 Better deals: the user turned the feature off / optional US ZIP. */
+  dealsHidden?: boolean;
+  dealsZip?: string | null;
   createdAt: string;
 };
 
@@ -57,7 +60,8 @@ export type Me = User & {
   whatsapp: { available: boolean; linkedPhone: string | null; number: string | null };
   setup: { hasDocuments: boolean; hasPasswords: boolean; forwardingConfirmed: boolean };
   llmEnabled: boolean;
-  features?: { household: boolean };
+  /** Server feature flags. deals = DEALS_ENABLED (off by default). */
+  features?: { household: boolean; deals?: boolean };
   household?: { id: string; name: string; memberCount: number } | null;
   /** Effective plan: always "plus" while billing is off. */
   plan?: Plan;
@@ -67,7 +71,7 @@ export type Me = User & {
 };
 
 export type Plan = "free" | "plus";
-export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business";
+export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals";
 export type BillingState = {
   enabled: boolean;
   status: string | null;
@@ -97,6 +101,46 @@ export type MePatch = {
   digestMonthly?: boolean;
   businessMode?: boolean;
   businessName?: string | null;
+  dealsHidden?: boolean;
+  dealsZip?: string | null;
+};
+
+// ---- Better deals (0007; only when me.features.deals) ----
+export type BillCategory = "internet" | "mobile" | "energy" | "gas" | "insurance" | "streaming";
+export type Deal = {
+  offerId: string;
+  provider: string;
+  plan: string;
+  monthlyPrice: number;
+  monthlySavings: number;
+  yearlySavings: number;
+  priceAsOf: string;
+  notes: string | null;
+  nationwide: boolean;
+  sponsored: boolean;
+  /** API path; open as `${API_URL}${goPath}` (counts the click, then redirects). */
+  goPath: string;
+};
+export type DealBill = {
+  category: BillCategory;
+  provider: string;
+  merchant: string;
+  monthlyCost: number;
+  confidence: number;
+  kind: "auto" | "home" | "renters" | null;
+  lastChargedOn: string;
+  occurrences: number;
+  matchable: boolean;
+  deals: Deal[];
+};
+export type Deals = {
+  currency: string;
+  zip: string | null;
+  minMonthlySavings: number;
+  labels: Record<BillCategory, string>;
+  hidden: boolean;
+  bills: DealBill[];
+  totals: { monthly: number; yearly: number; billsWithDeals: number };
 };
 
 export type ForwardingConfirmation = {

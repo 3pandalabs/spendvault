@@ -12,6 +12,7 @@ import { AddReceiptButton } from "@/components/receipts";
 import { AskPanel } from "@/components/AskPanel";
 import { BusinessSplitCard } from "@/components/business";
 import { CardsPanel, DueBanner } from "@/components/cards";
+import { BetterDealsCard } from "@/components/deals";
 import { Button } from "@/components/ui/button";
 import { getDashboard, listTransactions } from "@/lib/api";
 import { ACCOUNT_COLORS, categoryColor, categoryLabel } from "@/lib/categories";
@@ -79,7 +80,10 @@ export default function DashboardPage() {
       ) : d.availableMonths.length === 0 && d.totals.txnCount === 0 ? (
         <NoData onReceipt={dash.reload} />
       ) : (
-        <DashboardBody d={d} reload={dash.reload} />
+        <>
+          <DashboardBody d={d} reload={dash.reload} />
+          <BetterDealsCard className="mt-4" />
+        </>
       )}
     </>
   );

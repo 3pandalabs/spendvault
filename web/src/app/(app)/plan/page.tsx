@@ -143,7 +143,7 @@ function Features({ plans }: { plans: BillingPlans }) {
       <div>
         <p className="mb-2 text-sm font-semibold">Plus adds</p>
         <ul className="space-y-1.5 text-sm text-fg-muted">
-          {plans.features.map((f) => (
+          {plans.features.filter((f) => f.plan === "plus").map((f) => (
             <li key={f.key} className="flex gap-2">
               <Sparkles className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden /> {f.label}
             </li>

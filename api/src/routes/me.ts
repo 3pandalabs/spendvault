@@ -62,7 +62,7 @@ async function meView(u: UserRow) {
     setup: { hasDocuments, hasPasswords, forwardingConfirmed },
     llmEnabled: Boolean(env.ANTHROPIC_API_KEY),
     ...billingSummary(u),
-    features: { household: householdEnabled() },
+    features: { household: householdEnabled(), deals: env.DEALS_ENABLED },
     household: await householdSummary(u.id),
     // Businesses that shared read-only access with this user (the "Viewing <business>" switcher).
     accountantClients: await clientCount(u.id),
@@ -119,6 +119,9 @@ export async function meRoutes(fastify: FastifyInstance) {
             // 0006 business mode
             businessMode: z.boolean(),
             businessName: z.string().trim().max(80).nullable(),
+            // 0007 Better deals: hide the feature; optional US ZIP for regional offers
+            dealsHidden: z.boolean(),
+            dealsZip: z.string().regex(/^\d{5}$/, "5-digit ZIP").nullable(),
           })
           .partial()
           .strict(),

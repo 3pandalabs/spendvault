@@ -2,7 +2,7 @@
 
 import { Copy, Lightbulb, PiggyBank, Receipt, Repeat } from "lucide-react";
 import Link from "next/link";
-import { INSIGHT_TABS, SubTabs } from "@/components/app-ui";
+import { InsightTabs } from "@/components/app-ui";
 import { CategoryChip } from "@/components/bits";
 import { EmptyState, LoadError, PageHeader, Panel, PanelTitle, Skeleton } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +21,7 @@ export default function SavingsPage() {
   return (
     <>
       <PageHeader eyebrow="Insights" title="Savings" subtitle="Subscriptions, fees and habits worth a second look." />
-      <SubTabs label="Insights" items={INSIGHT_TABS} />
+      <InsightTabs />
       {savings.error ? (
         <LoadError error={savings.error} onRetry={savings.reload} />
       ) : !s ? (

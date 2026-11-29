@@ -50,7 +50,8 @@ export async function billingRoutes(fastify: FastifyInstance) {
   app.get("/billing/plans", async () => ({
     enabled: env.BILLING,
     prices: PLUS_PRICES,
-    features: PLUS_FEATURES.map((key) => ({ key, label: FEATURE_PLANS[key].label, plan: FEATURE_PLANS[key].plan })),
+    // Better deals stays invisible until DEALS_ENABLED is on.
+    features: PLUS_FEATURES.filter((key) => key !== "deals" || env.DEALS_ENABLED).map((key) => ({ key, label: FEATURE_PLANS[key].label, plan: FEATURE_PLANS[key].plan })),
     freeCore: FREE_CORE,
     freeLimits: FREE_LIMITS,
   }));

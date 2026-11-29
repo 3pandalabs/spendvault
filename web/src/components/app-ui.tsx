@@ -6,6 +6,7 @@ import { Info, ReceiptText } from "lucide-react";
 import { useId, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 /** style={delay(0.1)} staggers a .spa-in / .spa-grow element. */
@@ -66,6 +67,12 @@ export const INSIGHT_TABS = [
   { href: "/goals", label: "Goals" },
   { href: "/my-calculators", label: "Calculators" },
 ];
+/** Insights sub-tabs; "Better deals" only when the API flag is on and the user hasn't hidden it (components/deals.tsx dealsOn). */
+export function InsightTabs() {
+  const { me } = useSession();
+  const deals = Boolean(me.features?.deals) && !me.dealsHidden;
+  return <SubTabs label="Insights" items={deals ? [...INSIGHT_TABS, { href: "/deals", label: "Better deals" }] : INSIGHT_TABS} />;
+}
 export const ACCOUNT_TABS = [
   { href: "/setup", label: "Setup" },
   { href: "/settings", label: "Settings" },

@@ -68,7 +68,7 @@ export default function PrivacyPage() {
         <p>
           Your name, email address and a hashed password (we can&apos;t read it). Your settings, such as alert emails, base currency, whether
           you want the weekly or monthly summary email, and your time zone (taken from your browser so reminders and summaries use your local
-          date).
+          date). If you use Better deals, also an optional ZIP code you choose to enter.
         </p>
         <H3>Forwarded statement emails</H3>
         <p>
@@ -202,6 +202,21 @@ export default function PrivacyPage() {
           through one of those links, we may earn a commission.
         </p>
         <UL>
+          <li>
+            Matching happens inside SpendVault: we compare the bills we find in your statements with a list of plans we keep ourselves.
+            Nothing about you is sent to a partner to do this.
+          </li>
+          <li>
+            Partners learn nothing about you unless you click an offer and sign up with them. A click opens the partner&apos;s page with no
+            referrer and only a random click ID, which lets the partner tell us a sign-up happened. No amounts, merchants, ZIP code, name or
+            email are in the link.
+          </li>
+          <li>
+            We keep a count of clicks (the click ID, which offer, which account and when) and the offers you dismissed. If you add a ZIP code,
+            we use it only to choose regional plans and never send it to partners.
+          </li>
+          <li>Offers are labelled as sponsored and ranked by how much you&apos;d save, never by what we earn.</li>
+          <li>You can turn offers off at any time in Settings.</li>
           <li>Partners never receive your statements or transactions.</li>
           <li>We never sell your data.</li>
         </UL>

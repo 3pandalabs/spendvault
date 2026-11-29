@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { z } from "zod";
+import { dealsFlag } from "./lib/deals/match.js";
 import { billingFlag } from "./lib/plan.js";
 
 // Validated once at import. Every process that touches the database (API,
@@ -75,6 +76,14 @@ const schema = z.object({
   STRIPE_PRICE_USD_YEAR: optional,
   STRIPE_PRICE_INR_MONTH: optional,
   STRIPE_PRICE_INR_YEAR: optional,
+
+  // Better deals (0007, lib/deals). Off unless "on"/"true"/"1": the user routes
+  // 404 and GET /me says features.deals=false. Set identically on api and worker.
+  DEALS_ENABLED: z.string().optional().transform((v) => dealsFlag(v)),
+  // Show an offer only when it saves at least this much a month.
+  DEALS_MIN_MONTHLY_SAVINGS: z.coerce.number().min(0).default(5),
+  // Bearer token for the ops catalog (GET/PUT /ops/deals/offers). Unset → 503.
+  DEALS_ADMIN_TOKEN: optional,
 
   GIT_COMMIT: optional,
   SOURCE_COMMIT: optional,
