@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { AndroidAppMarker } from "@/components/AndroidAppMarker";
 import { RegisterSW } from "@/components/RegisterSW";
 import { GradientBackdrop } from "@/components/GradientBackdrop";
 import { inter } from "@/lib/fonts";
@@ -53,6 +54,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <GradientBackdrop />
         {children}
         <RegisterSW />
+        <AndroidAppMarker />
       </body>
     </html>
   );

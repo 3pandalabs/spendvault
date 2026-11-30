@@ -5,6 +5,7 @@
 // orange-to-orange problem, and the API's bearer check stays the only
 // authorization boundary.
 
+import { APP_PAYMENTS_ERROR, APP_PAYMENTS_MESSAGE, isInAndroidApp, isPaymentRequest } from "./appPayments";
 import type {
   Account,
   Alert,
@@ -109,6 +110,7 @@ const MESSAGE_COPY: Record<string, string> = {
   ask_failed: "Couldn't get an answer just now. Try again in a moment.",
   invalid_tag: "Pick one of the tax tags.",
   plus_required: "That's part of SpendVault Plus. See Plan to upgrade.",
+  [APP_PAYMENTS_ERROR]: APP_PAYMENTS_MESSAGE,
   billing_off: "Paid plans aren't switched on yet. Everything is included for now.",
   billing_unavailable: "Upgrading isn't available just yet. Try again later.",
   billing_failed: "Couldn't reach the payment page. Try again in a moment.",
@@ -135,6 +137,8 @@ export const isPlusRequired = (e: unknown) => e instanceof ApiError && (e.status
 
 /** Human message for any thrown value. */
 export function errorMessage(e: unknown): string {
+  // Android app: no "upgrade" steering (lib/appPayments.ts).
+  if (isPlusRequired(e) && isInAndroidApp()) return `That's part of SpendVault Plus. ${APP_PAYMENTS_MESSAGE}`;
   if (e instanceof ApiError) {
     const copy = MESSAGE_COPY[e.code ?? ""] ?? MESSAGE_COPY[e.message];
     if (copy) return copy;
@@ -483,8 +487,18 @@ export const ask = (question: string, history: AskTurn[] = []) => call<AskAnswer
 // ---- SpendVault Plus + calculators (0004/0005) ----
 
 export const getBillingPlans = () => call<BillingPlans>("/billing/plans", { auth: false });
-export const startCheckout = (interval: "month" | "year") => call<{ url: string }>("/billing/checkout", { method: "POST", body: { interval } });
-export const openBillingPortal = () => call<{ url: string }>("/billing/portal", { method: "POST" });
+// Refused inside the Android app before any request (no checkout session is created).
+function refuseInApp(path: string) {
+  if (isInAndroidApp() && isPaymentRequest("POST", path)) throw new ApiError(403, APP_PAYMENTS_ERROR, APP_PAYMENTS_ERROR);
+}
+export const startCheckout = (interval: "month" | "year") => {
+  refuseInApp("/billing/checkout");
+  return call<{ url: string }>("/billing/checkout", { method: "POST", body: { interval } });
+};
+export const openBillingPortal = () => {
+  refuseInApp("/billing/portal");
+  return call<{ url: string }>("/billing/portal", { method: "POST" });
+};
 export const getCalculatorPrefill = () => call<CalculatorPrefill>("/calculators/prefill");
 export const listScenarios = () => call<{ items: CalculatorScenario[] }>("/calculator-scenarios");
 export const saveScenario = (calculator: CalculatorKey, inputs: ScenarioInputs) =>

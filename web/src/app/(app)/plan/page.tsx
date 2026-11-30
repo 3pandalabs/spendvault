@@ -8,6 +8,7 @@ import { ErrorText, Loading, PageHeader, Panel, PanelTitle, Skeleton, Spinner } 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { errorMessage, getBillingPlans, openBillingPortal, startCheckout } from "@/lib/api";
+import { APP_PAYMENTS_MESSAGE, useInAndroidApp } from "@/lib/appPayments";
 import { fmtDate, moneyExact } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
@@ -25,6 +26,8 @@ function Plan() {
   const { me, refresh } = useSession();
   const status = useSearchParams().get("status");
   const plans = useAsync(getBillingPlans, "billing-plans");
+  // Android app (TWA): no checkout, no Customer Portal, no prices (lib/appPayments.ts).
+  const inApp = useInAndroidApp();
   // Back from Stripe Checkout: the webhook may land a moment after the redirect.
   useEffect(() => {
     if (status !== "success") return;
@@ -37,12 +40,14 @@ function Plan() {
       <PageHeader eyebrow="Account" title="Plan" subtitle="SpendVault is free for the core. SpendVault Plus adds the extras." />
       <SubTabs label="Account" items={ACCOUNT_TABS} />
       {status === "success" ? <p className="spa-in mb-4 rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-sm text-emerald-100">Thanks! Your payment went through. Plus turns on in a moment.</p> : null}
-      {status === "cancelled" ? <p className="spa-in mb-4 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-fg-muted">No charge made. You can upgrade any time.</p> : null}
+      {status === "cancelled" && !inApp ? <p className="spa-in mb-4 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-fg-muted">No charge made. You can upgrade any time.</p> : null}
       {plans.error ? <ErrorText>{errorMessage(plans.error)}</ErrorText> : !plans.data ? <Skeleton className="h-64 rounded-2xl" /> : <Body plans={plans.data} />}
-      <p className="mt-6 text-xs text-fg-muted">
-        Payments are handled by Stripe; we never see your card number. Cancel any time from &ldquo;Manage subscription&rdquo;: Plus stays on until the end of the period you paid for. Your data and exports stay
-        available on Free.
-      </p>
+      {inApp ? null : (
+        <p className="mt-6 text-xs text-fg-muted">
+          Payments are handled by Stripe; we never see your card number. Cancel any time from &ldquo;Manage subscription&rdquo;: Plus stays on until the end of the period you paid for. Your data and exports stay
+          available on Free.
+        </p>
+      )}
       <p className="mt-2 text-xs text-fg-muted">{me.email}</p>
     </>
   );
@@ -54,6 +59,7 @@ function Body({ plans }: { plans: BillingPlans }) {
   const isPlus = me.plan === "plus";
   const cur = me.baseCurrency === "INR" ? "INR" : "USD";
   const price = plans.prices[cur];
+  const inApp = useInAndroidApp();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,7 +105,8 @@ function Body({ plans }: { plans: BillingPlans }) {
             {billing.interval ? ` · billed ${billing.interval === "year" ? "yearly" : "monthly"}` : ""}
           </p>
         ) : null}
-        {!isPlus ? (
+        {inApp && (!isPlus || billing.hasCustomer) ? <p className="mt-4 text-sm text-fg-muted">{APP_PAYMENTS_MESSAGE}</p> : null}
+        {!isPlus && !inApp ? (
           <div className="mt-4 flex flex-wrap gap-2">
             <Button size="lg" disabled={busy !== null} onClick={() => go("year", () => startCheckout("year"))}>
               {busy === "year" ? <Spinner /> : <Sparkles />} {fmt(price.year)} / year
@@ -109,8 +116,8 @@ function Body({ plans }: { plans: BillingPlans }) {
             </Button>
           </div>
         ) : null}
-        {!isPlus && yearlySaving > 0 ? <p className="mt-2 text-xs text-fg-muted">Yearly saves {fmt(yearlySaving)} compared with paying monthly.</p> : null}
-        {billing.hasCustomer ? (
+        {!isPlus && !inApp && yearlySaving > 0 ? <p className="mt-2 text-xs text-fg-muted">Yearly saves {fmt(yearlySaving)} compared with paying monthly.</p> : null}
+        {billing.hasCustomer && !inApp ? (
           <Button className="mt-4" variant="outline" disabled={busy !== null} onClick={() => go("portal", openBillingPortal)}>
             {busy === "portal" ? <Spinner /> : <CreditCard />} Manage subscription <ExternalLink className="opacity-60" />
           </Button>
