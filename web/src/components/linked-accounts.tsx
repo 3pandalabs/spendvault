@@ -146,7 +146,7 @@ function Row({ a }: { a: LinkedAccount }) {
                 : a.balanceAsOf
                   ? `As of ${fmtTimestamp(a.balanceAsOf)}`
                   : "No balance yet"}
-            {a.includeInNetWorth ? "" : " · not counted in net worth"}
+            {a.includeInNetWorth ? "" : " · not counted in net worth. We won't fetch the latest balance for this account until you switch it back on in Net worth."}
           </p>
         </div>
       </div>

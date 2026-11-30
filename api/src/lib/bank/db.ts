@@ -453,6 +453,7 @@ export async function refreshConnectionBalances(connectionId: string, source: Pr
         eq(accounts.userId, conn.userId),
         eq(accounts.bankConnectionId, conn.id),
         isNotNull(accounts.providerAccountId),
+        eq(accounts.includeInNetWorth, true), // switched off in Net worth → never pay to refresh it
         or(isNull(accounts.balanceRequestedAt), lt(accounts.balanceRequestedAt, cutoff)),
       ),
     )
@@ -496,7 +497,7 @@ export async function nextManualRefreshAt(userId: string): Promise<string | null
     .select({ at: accounts.balanceRequestedAt })
     .from(accounts)
     .innerJoin(bankConnections, eq(bankConnections.id, accounts.bankConnectionId))
-    .where(and(eq(accounts.userId, userId), eq(bankConnections.status, "active"), ne(bankConnections.provider, "teller"), isNotNull(accounts.providerAccountId)));
+    .where(and(eq(accounts.userId, userId), eq(bankConnections.status, "active"), ne(bankConnections.provider, "teller"), isNotNull(accounts.providerAccountId), eq(accounts.includeInNetWorth, true)));
   if (!rows.length) return null;
   if (rows.some((r) => !r.at)) return null;
   const oldest = Math.min(...rows.map((r) => r.at!.getTime()));
@@ -516,6 +517,7 @@ export async function connectionsDueWeeklyBalance(limit = 200): Promise<string[]
         eq(bankConnections.status, "active"),
         ne(bankConnections.provider, "teller"), // Teller has no paid refresh here
         isNotNull(accounts.providerAccountId),
+        eq(accounts.includeInNetWorth, true),
         or(isNull(accounts.balanceRequestedAt), lt(accounts.balanceRequestedAt, cutoff)),
       ),
     )
@@ -562,7 +564,7 @@ export async function linkedAccountsOf(userId: string) {
     balanceAsOf: r.balanceAsOf ? r.balanceAsOf.toISOString() : null,
     refreshStatus: r.refreshStatus,
     lastRefreshRequestedAt: r.requestedAt ? r.requestedAt.toISOString() : null,
-    canRefresh: r.provider !== "teller",
+    canRefresh: r.provider !== "teller" && r.includeInNetWorth,
   }));
 }
 
