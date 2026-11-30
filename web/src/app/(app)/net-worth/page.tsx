@@ -126,6 +126,9 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
                                 a.source === "linked" ? `linked bank, ${a.balanceAt ? fmtTimestamp(a.balanceAt) : fmtDate(a.asOf)}` : `statement, ${a.asOf ? fmtDate(a.asOf) : ""}`
                               }`}
                       </p>
+                      {!a.includeInNetWorth && a.balanceAt ? (
+                        <p className="text-xs text-amber-300/80">We won&apos;t fetch the latest balance for this account until you switch it back on.</p>
+                      ) : null}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
@@ -137,7 +140,7 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
                       role="switch"
                       aria-checked={a.includeInNetWorth}
                       aria-label={`Count ${a.label} in net worth`}
-                      title={a.includeInNetWorth ? "Counted in net worth" : "Not counted"}
+                      title={a.includeInNetWorth ? "Counted in net worth" : "Not counted (balance no longer refreshed)"}
                       disabled={busy === a.accountId}
                       onClick={() => act(a.accountId, () => setAccountInNetWorth(a.accountId, !a.includeInNetWorth))}
                       className={cn(

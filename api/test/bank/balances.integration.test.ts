@@ -147,6 +147,24 @@ describe("linked balances (PGlite)", () => {
     await db.update(bankConnections).set({ status: "active" }).where(eq(bankConnections.id, connId));
   });
 
+  it("an account switched off in net worth is never refreshed (weekly or manual)", async () => {
+    const invest = and(eq(accounts.userId, userId), eq(accounts.kind, "investment"));
+    const old = new Date(Date.now() - 8 * 86_400_000);
+    // Only the investment account is due; switch it off → nothing is due.
+    await db.update(accounts).set({ balanceRequestedAt: new Date() }).where(eq(accounts.userId, userId));
+    await db.update(accounts).set({ balanceRequestedAt: old, includeInNetWorth: false }).where(invest);
+    expect(await connectionsDueWeeklyBalance()).toEqual([]);
+    expect(await nextManualRefreshAt(userId)).not.toBeNull();
+    const paidBefore = f.state.balanceRefreshes.length;
+    expect(await refreshBalancesForUser(userId, lookup)).toEqual([{ connectionId: connId, started: 0, skipped: 0 }]);
+    expect(f.state.balanceRefreshes).toHaveLength(paidBefore);
+    const list = await linkedAccountsOf(userId);
+    expect(list.find((a) => a.kind === "investment")!.canRefresh).toBe(false);
+    // Switched back on → due again.
+    await db.update(accounts).set({ includeInNetWorth: true }).where(invest);
+    expect(await connectionsDueWeeklyBalance()).toEqual([connId]);
+  });
+
   it("pre-0009 'unknown' rows are updated in place (no duplicate) and the migration backfills institution_name", async () => {
     const [legacy] = await db
       .insert(bankConnections)
