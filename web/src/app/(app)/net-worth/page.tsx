@@ -65,6 +65,16 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
   const assets = n.items.filter((i) => i.kind === "asset");
   const liabilities = n.items.filter((i) => i.kind === "liability");
   const statementAccounts = n.accounts.filter((a) => a.side !== null);
+  // Counted accounts first (biggest balance first), switched-off ones in their own section.
+  const bySize = (x: NetWorth["accounts"][number], y: NetWorth["accounts"][number]) => (y.balance ?? -Infinity) - (x.balance ?? -Infinity);
+  const activeAccounts = statementAccounts.filter((a) => a.includeInNetWorth).sort(bySize);
+  const inactiveAccounts = statementAccounts.filter((a) => !a.includeInNetWorth).sort(bySize);
+  // Summary split: accounts vs what you added by hand (the API totals already include both).
+  const addedAssets = assets.reduce((s, i) => s + i.amount, 0);
+  const addedDebts = liabilities.reduce((s, i) => s + i.amount, 0);
+  const accountAssets = n.assets - addedAssets;
+  const accountDebts = n.liabilities - addedDebts;
+  const renderAccount = (a: NetWorth["accounts"][number]) => <AccountRow key={a.accountId} a={a} cur={cur} busy={busy === a.accountId} act={act} />;
   return (
     <div className="space-y-4">
       <section className="spa-tile spa-glow spa-in rounded-2xl p-5 sm:p-6">
@@ -82,10 +92,12 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
           <div className="rounded-xl border border-white/10 bg-zinc-950/40 p-3">
             <p className="text-xs text-fg-muted">Assets</p>
             <p className="font-semibold text-down tabular">{money(n.assets, cur)}</p>
+            <SplitLine first={["Accounts", accountAssets]} second={["Added by you", addedAssets]} cur={cur} />
           </div>
           <div className="rounded-xl border border-white/10 bg-zinc-950/40 p-3">
             <p className="text-xs text-fg-muted">Liabilities</p>
             <p className="font-semibold text-red-300 tabular">{money(n.liabilities, cur)}</p>
+            <SplitLine first={["Cards", accountDebts]} second={["Added by you", addedDebts]} cur={cur} />
           </div>
         </div>
         {n.asOf ? <p className="mt-2 text-xs text-fg-muted">Account balances as of {fmtDate(n.asOf)} or later.</p> : null}
@@ -108,53 +120,22 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
             or connect your bank and its balance shows up here.
           </p>
         ) : (
-          <ul className="divide-y divide-line">
-            {statementAccounts.map((a) => {
-              const Icon = a.kind === "credit_card" ? CreditCard : a.kind === "investment" ? TrendingUp : Building2;
-              return (
-                <li key={a.accountId} className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden />
-                    <div className="min-w-0">
-                      <p className={cn("truncate text-sm font-medium", !a.counted && "text-fg-muted")}>{a.label}</p>
-                      <p className="text-xs text-fg-muted">
-                        {a.balance == null
-                          ? "No balance yet"
-                          : a.currency !== cur
-                            ? `${a.currency} account, not counted`
-                            : `${a.side === "liability" ? "Owed" : "Balance"} · ${
-                                a.source === "linked" ? `linked bank, ${a.balanceAt ? fmtTimestamp(a.balanceAt) : fmtDate(a.asOf)}` : `statement, ${a.asOf ? fmtDate(a.asOf) : ""}`
-                              }`}
-                      </p>
-                      {!a.includeInNetWorth && a.balanceAt ? (
-                        <p className="text-xs text-amber-300/80">We won&apos;t fetch the latest balance for this account until you switch it back on.</p>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <span className={cn("text-sm font-semibold tabular", a.side === "liability" ? "text-red-300" : "text-down", !a.counted && "opacity-50")}>
-                      {a.balance == null ? "—" : `${a.side === "liability" ? "−" : ""}${money(a.balance, a.currency)}`}
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={a.includeInNetWorth}
-                      aria-label={`Count ${a.label} in net worth`}
-                      title={a.includeInNetWorth ? "Counted in net worth" : "Not counted (balance no longer refreshed)"}
-                      disabled={busy === a.accountId}
-                      onClick={() => act(a.accountId, () => setAccountInNetWorth(a.accountId, !a.includeInNetWorth))}
-                      className={cn(
-                        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50",
-                        a.includeInNetWorth ? "bg-amber-400" : "bg-white/15",
-                      )}
-                    >
-                      <span className={cn("inline-block size-4 rounded-full transition-transform", a.includeInNetWorth ? "translate-x-4 bg-zinc-950" : "translate-x-0.5 bg-zinc-300")} />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            {activeAccounts.length ? (
+              <ul className="divide-y divide-line">{activeAccounts.map(renderAccount)}</ul>
+            ) : (
+              <p className="text-sm text-fg-muted">Every account is switched off. Switch one on below to count it.</p>
+            )}
+            {inactiveAccounts.length ? (
+              <details className="mt-4 rounded-xl border border-white/10 bg-zinc-950/30 px-3 py-2" open={!activeAccounts.length}>
+                <summary className="cursor-pointer py-1 text-sm font-medium text-fg-muted">
+                  Not counted ({inactiveAccounts.length})
+                  <span className="ml-2 text-xs font-normal">switched off: not in your total and not refreshed</span>
+                </summary>
+                <ul className="divide-y divide-line">{inactiveAccounts.map(renderAccount)}</ul>
+              </details>
+            ) : null}
+          </>
         )}
       </Panel>
 
@@ -167,6 +148,68 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
 
       <AddItem currency={cur} busy={busy === "add"} onAdd={(b) => act("add", () => addNetWorthItem(b))} />
     </div>
+  );
+}
+
+function SplitLine({ first, second, cur }: { first: [string, number]; second: [string, number]; cur: string }) {
+  if (second[1] === 0) return null; // nothing added by hand: the total says it all
+  return (
+    <p className="mt-1 text-[11px] leading-snug text-fg-muted tabular">
+      {first[0]} {money(first[1], cur)} · {second[0]} {money(second[1], cur)}
+    </p>
+  );
+}
+
+function AccountRow({
+  a,
+  cur,
+  busy,
+  act,
+}: {
+  a: NetWorth["accounts"][number];
+  cur: string;
+  busy: boolean;
+  act: (key: string, fn: () => Promise<unknown>) => void;
+}) {
+  const Icon = a.kind === "credit_card" ? CreditCard : a.kind === "investment" ? TrendingUp : Building2;
+  return (
+    <li className="flex items-center justify-between gap-3 py-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden />
+        <div className="min-w-0">
+          <p className={cn("truncate text-sm font-medium", !a.counted && "text-fg-muted")}>{a.label}</p>
+          <p className="text-xs text-fg-muted">
+            {a.balance == null
+              ? "No balance yet"
+              : a.currency !== cur
+                ? `${a.currency} account, not counted`
+                : `${a.side === "liability" ? "Owed" : "Balance"} · ${
+                    a.source === "linked" ? `linked bank, ${a.balanceAt ? fmtTimestamp(a.balanceAt) : fmtDate(a.asOf)}` : `statement, ${a.asOf ? fmtDate(a.asOf) : ""}`
+                  }`}
+          </p>
+          {!a.includeInNetWorth && a.source !== "statement" ? (
+            <p className="text-xs text-amber-300/80">We won&apos;t fetch the latest balance for this account until you switch it back on.</p>
+          ) : null}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        <span className={cn("text-sm font-semibold tabular", a.side === "liability" ? "text-red-300" : "text-down", !a.counted && "opacity-50")}>
+          {a.balance == null ? "—" : `${a.side === "liability" ? "−" : ""}${money(a.balance, a.currency)}`}
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={a.includeInNetWorth}
+          aria-label={`Count ${a.label} in net worth`}
+          title={a.includeInNetWorth ? "Counted in net worth" : "Not counted (balance no longer refreshed)"}
+          disabled={busy}
+          onClick={() => act(a.accountId, () => setAccountInNetWorth(a.accountId, !a.includeInNetWorth))}
+          className={cn("relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50", a.includeInNetWorth ? "bg-amber-400" : "bg-white/15")}
+        >
+          <span className={cn("inline-block size-4 rounded-full transition-transform", a.includeInNetWorth ? "translate-x-4 bg-zinc-950" : "translate-x-0.5 bg-zinc-300")} />
+        </button>
+      </div>
+    </li>
   );
 }
 
