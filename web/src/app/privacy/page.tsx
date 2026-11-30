@@ -174,6 +174,12 @@ export default function PrivacyPage() {
         </p>
         <UL>
           <li>
+            Balances: for each linked account we store its latest balance, the time your bank calculated it, and when we last asked for a
+            fresh one. We use them for your net worth. Investment accounts you link are kept for their balance only (we don&apos;t import their
+            trades). We ask the provider for fresh balances once a week, and when you press &ldquo;Refresh balances&rdquo; (at most once
+            every 6 hours per account).
+          </li>
+          <li>
             Teller gives us an access token for the connection; with Stripe we keep the ids of the accounts you linked. We encrypt either
             with AES-256-GCM before storing it and never show or log it. For Stripe we also create a Stripe customer record for your account
             (no card or payment details), which Stripe needs to tie the connection to you.

@@ -231,11 +231,14 @@ export type Account = {
   id: string;
   institution: string;
   institutionName: string;
-  kind: AccountKind | "cash" | "unknown";
+  kind: AccountKind | "cash" | "investment" | "unknown";
   last4: string;
   label: string | null;
   currency: string;
   includeInNetWorth?: boolean;
+  /** Linked (bank-linking) balance, provider sign: > 0 = yours, < 0 = owed. */
+  linkedBalance?: number | null;
+  linkedBalanceAsOf?: string | null;
   txnCount: number;
   lastTxnOn: string | null;
 };
@@ -439,6 +442,10 @@ export type NetWorth = {
     asOf: string | null;
     side: "asset" | "liability" | null;
     counted: boolean;
+    /** Which balance was used: the latest statement's or the linked bank's (the newer one wins). */
+    source?: "statement" | "linked" | null;
+    /** ISO time of the linked balance when source = linked. */
+    balanceAt?: string | null;
   }>;
   items: NetWorthItem[];
 };
@@ -783,3 +790,22 @@ export type BankConnection = {
   createdAt: string;
   accounts: Array<{ id: string; label: string | null; kind: string; last4: string }>;
 };
+/** GET /bank/accounts (0009). balance uses the provider sign: > 0 = your money, < 0 = owed. */
+export type LinkedAccount = {
+  id: string;
+  connectionId: string;
+  connectionStatus: BankConnection["status"];
+  institutionName: string | null;
+  label: string | null;
+  kind: "bank" | "credit_card" | "investment";
+  last4: string;
+  currency: string;
+  includeInNetWorth: boolean;
+  balance: number | null;
+  balanceAsOf: string | null;
+  refreshStatus: "pending" | "succeeded" | "failed" | null;
+  lastRefreshRequestedAt: string | null;
+  canRefresh: boolean;
+};
+export type LinkedAccounts = { accounts: LinkedAccount[]; manualRefreshHours: number; weeklyRefresh: boolean; nextManualRefreshAt: string | null };
+export type BalanceRefreshResult = { started: number; skipped: number; nextManualRefreshAt: string | null; manualRefreshHours: number };

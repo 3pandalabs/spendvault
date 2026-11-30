@@ -12,6 +12,8 @@ import type {
   BillingPlans,
   BankConnectConfig,
   BankConnection,
+  BalanceRefreshResult,
+  LinkedAccounts,
   CalculatorKey,
   CalculatorPrefill,
   CalculatorScenario,
@@ -130,6 +132,7 @@ const MESSAGE_COPY: Record<string, string> = {
   invalid_nonce: "That bank sign-in took too long. Start again.",
   invalid_enrollment: "Your bank connection couldn't be confirmed. Try connecting again.",
   bank_failed: "Couldn't reach the bank connection service. Try again in a moment.",
+  refresh_too_soon: "Balances were refreshed recently. Each account can be refreshed once every 6 hours.",
 };
 
 /** The API said this needs SpendVault Plus (HTTP 402). */
@@ -515,6 +518,8 @@ export const enrollBank = (provider: BankConnectConfig["provider"], nonce: strin
 export const startBankSession = () => call<{ clientSecret: string }>("/bank/session", { method: "POST" });
 export const listBankConnections = () => call<{ connections: BankConnection[] }>("/bank/connections");
 export const deleteBankConnection = (id: string) => call<{ providerRevoked: boolean }>(`/bank/connections/${enc(id)}`, { method: "DELETE" });
+export const listLinkedAccounts = () => call<LinkedAccounts>("/bank/accounts");
+export const refreshBankBalances = () => call<BalanceRefreshResult>("/bank/balances/refresh", { method: "POST" });
 
 // ---- business mode (0006) ----
 // `client` (an owner id) = read that business as their accountant; null/undefined = your own.
