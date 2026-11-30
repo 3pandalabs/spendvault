@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 
 // Same shape as AdVault's Wordmark.tsx (copied from 3pandalabs/brand's
 // attribution/ pattern, copy-not-import): a text wordmark with the "Vault"

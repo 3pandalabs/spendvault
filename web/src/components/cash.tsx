@@ -5,7 +5,7 @@
 // on phones. Also edits/deletes an existing manual transaction.
 
 import { Banknote, Pencil, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useMemo, useState } from "react";
 import { addManualTransaction, deleteManualTransaction, errorMessage, listAccounts, listCategories, updateManualTransaction } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";

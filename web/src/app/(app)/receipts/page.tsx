@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarClock, Copy, Link2, Mail, ReceiptText, RefreshCw, Share2, TrendingDown, TrendingUp } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState, useSyncExternalStore } from "react";
 import { delay, Eyebrow } from "@/components/app-ui";
 import { SOURCE_META } from "@/components/bits";

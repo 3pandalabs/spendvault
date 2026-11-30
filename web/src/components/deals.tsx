@@ -5,7 +5,7 @@
 // Every offer carries the sponsored / commission label next to its link.
 
 import { ArrowRight, ExternalLink, Tag, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Panel, PanelTitle } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
 import { dealHref, getDeals } from "@/lib/api";

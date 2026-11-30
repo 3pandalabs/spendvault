@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarClock, ExternalLink, Repeat, TrendingUp } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState } from "react";
 import { delay, Eyebrow, InfoTip, InsightTabs } from "@/components/app-ui";
 import { CategoryChip } from "@/components/bits";

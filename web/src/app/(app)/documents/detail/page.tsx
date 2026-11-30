@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, FileText } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { Eyebrow, InfoTip } from "@/components/app-ui";

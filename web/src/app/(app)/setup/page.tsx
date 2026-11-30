@@ -17,7 +17,7 @@ import {
   Smartphone,
   Trash2,
 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ACCOUNT_TABS, SubTabs } from "@/components/app-ui";

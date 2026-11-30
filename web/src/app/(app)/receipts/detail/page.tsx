@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, CalendarClock, Check, Link2, Link2Off, ScanLine, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { CategoryChip } from "@/components/bits";

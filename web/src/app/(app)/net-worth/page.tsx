@@ -1,7 +1,7 @@
 "use client";
 
 import { Building2, CreditCard, Landmark, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState } from "react";
 import { delay, Eyebrow, InfoTip, parseAmount } from "@/components/app-ui";
 import { ErrorText, LoadError, PageHeader, Panel, PanelTitle, selectClass, Skeleton, Spinner } from "@/components/common";

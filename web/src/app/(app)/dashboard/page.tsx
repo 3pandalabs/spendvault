@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, Bell, Camera, Gauge, Inbox, Landmark, Mail, ReceiptText, RefreshCw, ScanLine, Sparkles, Wallet } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { delay, Eyebrow, InfoTip, ProgressBar, ReceiptPill } from "@/components/app-ui";

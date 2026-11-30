@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, NotebookPen, ReceiptText, RotateCcw, ScanLine, SplitSquareHorizontal, Tags } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Eyebrow, ReceiptPill } from "@/components/app-ui";

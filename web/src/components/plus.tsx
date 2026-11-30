@@ -4,7 +4,7 @@
 // (the default) the API reports everyone as Plus, so none of this shows.
 
 import { Sparkles } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { APP_PAYMENTS_MESSAGE, useInAndroidApp } from "@/lib/appPayments";
 import type { PlusFeature } from "@/lib/types";
 import { cn } from "@/lib/utils";
