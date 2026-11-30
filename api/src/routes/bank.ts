@@ -14,7 +14,7 @@ import { hasFeature, plusRequired } from "../lib/plan.js";
 import { bankAllowedFor, bankModeNow, bankProvider, connectConfig, providerByName } from "../lib/bank/config.js";
 import * as store from "../lib/bank/db.js";
 import { checkNonce, connectionView, makeNonce, type BankMode } from "../lib/bank/gate.js";
-import { enqueueBankSyncSafely } from "../lib/bank/queue.js";
+import { enqueueBalanceWorkSafely, enqueueBankSyncSafely, type BalanceWork } from "../lib/bank/queue.js";
 import type { LinkSession, StripeFcProvider } from "../lib/bank/stripeFc.js";
 import { BankProviderError, type BankAccount, type BankProvider, type Enrollment } from "../lib/bank/types.js";
 
@@ -45,6 +45,13 @@ export type BankRouteDeps = {
   claimEvent: (id: string, provider: string, type: string) => Promise<boolean>;
   idsForItem: (provider: string, itemId: string) => Promise<string[]>;
   markReauth: (provider: string, itemId: string, reason: string | null) => Promise<number>;
+  /** 0009 balances. */
+  linkedAccounts: (userId: string) => Promise<unknown[]>;
+  /** Claims the caller's accounts not asked for in 6 h and starts a PAID refresh for them. */
+  refreshBalances: (userId: string, p: (name: string) => BankProvider | null) => Promise<Array<{ connectionId: string; started: number; skipped: number }>>;
+  /** When the caller's next manual refresh may start; null = now. */
+  nextManualRefreshAt: (userId: string) => Promise<string | null>;
+  enqueueBalance: (work: BalanceWork) => Promise<void>;
 };
 
 export const defaultBankDeps: BankRouteDeps = {
@@ -67,11 +74,20 @@ export const defaultBankDeps: BankRouteDeps = {
   claimEvent: store.claimBankEvent,
   idsForItem: store.connectionIdsForItem,
   markReauth: store.markReauth,
+  linkedAccounts: store.linkedAccountsOf,
+  refreshBalances: store.refreshBalancesForUser,
+  nextManualRefreshAt: store.nextManualRefreshAt,
+  enqueueBalance: enqueueBalanceWorkSafely,
 };
+
+/** Shown in the UI: a manual refresh per account at most this often (Stripe bills each one). */
+export const MANUAL_REFRESH_HOURS = store.MANUAL_REFRESH_MS / 3_600_000;
 
 const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "not_found", code: "NOT_FOUND" });
 const enrollLimiter = keyedLimiter(10, 60 * 60_000);
 const sessionLimiter = keyedLimiter(20, 60 * 60_000);
+// Button-masher guard on top of the per-account 6 h claim (which is what actually caps cost).
+const balanceLimiter = keyedLimiter(10, 60 * 60_000);
 const isStripe = (p: BankProvider): p is StripeFcProvider => p.name === "stripe" && typeof (p as Partial<StripeFcProvider>).createLinkSession === "function";
 
 export function makeBankRoutes(deps: BankRouteDeps) {
@@ -160,6 +176,37 @@ export function makeBankRoutes(deps: BankRouteDeps) {
 
     app.get("/bank/connections", { onRequest: dark, preHandler: pre }, async (req) => ({ connections: await deps.list(req.userId!) }));
 
+    // 0009: linked accounts with their balances (no provider ids).
+    app.get("/bank/accounts", { onRequest: dark, preHandler: pre }, async (req) => {
+      const userId = req.userId!;
+      const [accounts, nextManualRefreshAt] = await Promise.all([deps.linkedAccounts(userId), deps.nextManualRefreshAt(userId)]);
+      return { accounts, manualRefreshHours: MANUAL_REFRESH_HOURS, weeklyRefresh: true, nextManualRefreshAt };
+    });
+
+    // 0009: manual "Refresh balances". PAID per account at Stripe, so: each account at most
+    // once per MANUAL_REFRESH_HOURS (atomic claim in lib/bank/db.ts), 10 calls/hour/user.
+    app.post("/bank/balances/refresh", { onRequest: dark, preHandler: pre }, async (req, reply) => {
+      const userId = req.userId!;
+      if (!balanceLimiter(userId)) return reply.code(429).send({ error: "rate_limited" });
+      const before = await deps.nextManualRefreshAt(userId);
+      if (before) return reply.code(429).send({ error: "refresh_too_soon", code: "RATE_LIMITED", nextManualRefreshAt: before, manualRefreshHours: MANUAL_REFRESH_HOURS });
+      let results: Awaited<ReturnType<BankRouteDeps["refreshBalances"]>>;
+      try {
+        results = await deps.refreshBalances(userId, deps.providerFor);
+      } catch (err) {
+        if (err instanceof BankProviderError) {
+          req.log.warn({ userId, kind: err.kind, status: err.status }, "bank balance refresh failed");
+          return reply.code(502).send({ error: "bank_failed", code: "UPSTREAM" });
+        }
+        throw err;
+      }
+      for (const r of results) if (r.started) await deps.enqueueBalance({ connectionId: r.connectionId, weekly: false, firstReadDelaySec: 60 });
+      const started = results.reduce((n, r) => n + r.started, 0);
+      const skipped = results.reduce((n, r) => n + r.skipped, 0);
+      req.log.info({ userId, started, skipped }, "bank balance refresh");
+      return reply.code(202).send({ started, skipped, nextManualRefreshAt: await deps.nextManualRefreshAt(userId), manualRefreshHours: MANUAL_REFRESH_HOURS });
+    });
+
     app.delete("/bank/connections/:id", { onRequest: dark, preHandler: pre, schema: { params: z.object({ id: z.string().uuid() }) } }, async (req, reply) => {
       const userId = req.userId!;
       const conn = await deps.get(userId, req.params.id);
@@ -185,6 +232,11 @@ export function makeBankRoutes(deps: BankRouteDeps) {
         if (event.action === "sync" && event.itemId) {
           const ids = await deps.idsForItem(provider.name, event.itemId);
           for (const id of ids) await deps.enqueue(id);
+          n = ids.length;
+        } else if (event.action === "balance" && event.itemId) {
+          // A paid refresh finished: re-read now (free). Stripe's event carries the account, but we re-GET it.
+          const ids = await deps.idsForItem(provider.name, event.itemId);
+          for (const id of ids) await deps.enqueueBalance({ connectionId: id, weekly: false, firstReadDelaySec: 0 });
           n = ids.length;
         } else if (event.action === "reauth" && event.itemId) {
           n = await deps.markReauth(provider.name, event.itemId, event.reason);

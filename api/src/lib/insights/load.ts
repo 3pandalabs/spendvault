@@ -49,10 +49,10 @@ export async function loadAvailableMonths(userId: string, currency: string): Pro
 
 type AccountRow = typeof accounts.$inferSelect;
 
-export function accountLabel(a: Pick<AccountRow, "label" | "institution" | "kind" | "last4">): string {
+export function accountLabel(a: Pick<AccountRow, "label" | "institution" | "kind" | "last4"> & { institutionName?: string | null }): string {
   if (a.label) return a.label;
-  const inst = institutionName(a.institution) ?? (a.institution === "unknown" ? "Account" : a.institution);
-  const kind = a.kind === "credit_card" ? " card" : a.kind === "bank" ? " account" : "";
+  const inst = institutionName(a.institution) ?? a.institutionName ?? (a.institution === "unknown" ? "Account" : a.institution);
+  const kind = a.kind === "credit_card" ? " card" : a.kind === "bank" ? " account" : a.kind === "investment" ? " investments" : "";
   return `${inst}${kind}${a.last4 ? ` ••${a.last4}` : ""}`;
 }
 
@@ -99,7 +99,8 @@ export const monthlyRolloverOf = (u: { budgetRolloverUnspent: boolean; budgetRol
 
 /**
  * Accounts with the closing balance of their latest parsed statement (by
- * period end, then processing time), plus the manual net-worth items.
+ * period end, then processing time) and their linked balance (0009), plus the
+ * manual net-worth items.
  */
 export async function loadNetWorthInputs(userId: string): Promise<{ accounts: NetWorthAccountInput[]; items: NetWorthItemInput[] }> {
   const [acctRows, latest, itemRows] = await Promise.all([
@@ -123,6 +124,9 @@ export async function loadNetWorthInputs(userId: string): Promise<{ accounts: Ne
       includeInNetWorth: a.includeInNetWorth,
       balance: bal.has(a.id) ? num(bal.get(a.id)!.closing_balance) : null,
       asOf: bal.get(a.id)?.as_of ?? null,
+      // 0009: linked balance (provider sign); computeNetWorth keeps the newer of the two.
+      linkedBalance: a.balance === null ? null : num(a.balance),
+      linkedAsOf: a.balanceAsOf ? a.balanceAsOf.toISOString() : null,
     })),
     items: itemRows.map(netWorthItemView),
   };

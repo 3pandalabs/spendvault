@@ -29,7 +29,7 @@ import { db } from "../../src/db/index.js";
 import { accounts, bankConnections, transactions, users } from "../../src/db/schema.js";
 import { beginStripeLink, connectionIdsForItem, createConnection, markReauth, revokeAllForUser, stripeCustomerOf, syncConnection } from "../../src/lib/bank/db.js";
 import { createStripeFcProvider } from "../../src/lib/bank/stripeFc.js";
-import { CARD, CARD_TXNS, CUSTOMER, SESSION_ID, fakeStripe } from "../fixtures/stripeFc.js";
+import { CARD, CARD_TXNS, CUSTOMER, INVEST, SESSION_ID, fakeStripe } from "../fixtures/stripeFc.js";
 
 const f = fakeStripe();
 const provider = createStripeFcProvider({ secretKey: "rk_test_fake", webhookSecret: "whsec_x", transport: f.transport });
@@ -75,7 +75,9 @@ describe("Stripe FC sync (PGlite)", () => {
 
     const first = await syncConnection(connId, lookup);
     expect(first).toMatchObject({ status: "ok", added: 0 });
+    // Investment accounts are balance-only: never subscribed to transactions (billed).
     expect(f.calls.filter((c) => c.url.endsWith("/subscribe"))).toHaveLength(2);
+    expect(f.calls.some((c) => c.url.includes(`${INVEST.id}/subscribe`))).toBe(false);
 
     expect(await connectionIdsForItem("stripe", CARD.id)).toEqual([connId]);
     expect(await connectionIdsForItem("stripe", "fca_Unknown01")).toEqual([]);
@@ -111,8 +113,9 @@ describe("Stripe FC sync (PGlite)", () => {
     f.calls.length = 0;
     expect(await revokeAllForUser(userId, lookup)).toBe(1);
     const paths = f.calls.map((c) => new URL(c.url).pathname.split("/").pop());
-    expect(paths.filter((p) => p === "unsubscribe")).toHaveLength(2);
-    expect(paths.filter((p) => p === "disconnect")).toHaveLength(2);
+    // Card + checking + the balance-only investment account (0009) all carried by the token.
+    expect(paths.filter((p) => p === "unsubscribe")).toHaveLength(3);
+    expect(paths.filter((p) => p === "disconnect")).toHaveLength(3);
     expect(paths.indexOf("unsubscribe")).toBeLessThan(paths.indexOf("disconnect"));
     expect(await db.select().from(bankConnections).where(eq(bankConnections.userId, userId))).toEqual([]);
     const bank = await db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.sourceKind, "bank")));

@@ -68,6 +68,14 @@ export const CARD_TXNS = [
   fcTxn("fctxn_Fake104", CARD.id, -450, 0, "UBER PENDING", "pending"),
 ];
 
+/** Finishes a pending balance refresh on the fake: new balance (minor units, Stripe sign), as of now. */
+export function completeBalanceRefresh(state: ReturnType<typeof fakeStripe>["state"], id: string, currentMinor: number) {
+  const a = state.accounts.get(id)!;
+  const now = Math.floor(Date.now() / 1000);
+  a.balance = { as_of: now, current: { usd: currentMinor }, type: a.category === "credit" ? "credit" : "cash" };
+  a.balance_refresh = { last_attempted_at: now, next_refresh_available_at: now, status: "succeeded" };
+}
+
 /** A mutable fake of the Stripe API. */
 export function fakeStripe() {
   const calls: HttpRequest[] = [];
@@ -76,6 +84,7 @@ export function fakeStripe() {
     txns: [...CARD_TXNS] as Array<Record<string, unknown>>,
     session: SESSION as Record<string, unknown>,
     customersCreated: 0,
+    balanceRefreshes: [] as string[],
   };
   const ok = (body: unknown) => ({ status: 200, body: JSON.stringify(body) });
   const transport: Transport = async (req) => {
@@ -102,6 +111,12 @@ export function fakeStripe() {
       }
       if (m[2] === "unsubscribe") {
         a.subscriptions = [];
+        return ok(a);
+      }
+      if (m[2] === "refresh") {
+        if (a.status !== "active") return { status: 400, body: JSON.stringify({ error: { code: "account_inactive" } }) };
+        state.balanceRefreshes.push(m[1]);
+        a.balance_refresh = { last_attempted_at: day(0), next_refresh_available_at: null, status: "pending" };
         return ok(a);
       }
       if (m[2] === "disconnect") {

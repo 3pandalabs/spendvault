@@ -53,12 +53,15 @@ export function accountView(a: AccountRow, txnCount: number, lastTxnOn: string |
   return {
     id: a.id,
     institution: a.institution,
-    institutionName: institutionName(a.institution),
+    institutionName: institutionName(a.institution) ?? a.institutionName ?? null,
     kind: a.kind,
     last4: a.last4,
     label: a.label,
     currency: a.currency,
     includeInNetWorth: a.includeInNetWorth,
+    // 0009: linked balance (provider sign: > 0 = yours, < 0 = owed), null when not linked.
+    linkedBalance: a.balance === null ? null : Number(a.balance),
+    linkedBalanceAsOf: a.balanceAsOf ? a.balanceAsOf.toISOString() : null,
     txnCount,
     lastTxnOn,
   };
@@ -108,7 +111,8 @@ async function manualAccount(tx: DbOrTx, userId: string, accountId: string | nul
   if (!accountId) return cashAccount(tx, userId, baseCurrency);
   if (!UUID.test(accountId)) throw notFound();
   const [a] = await tx.select().from(accounts).where(and(eq(accounts.id, accountId), eq(accounts.userId, userId))).limit(1);
-  if (!a) throw notFound();
+  // Investment accounts (0009, linked) are balance-only: no spend rows on them.
+  if (!a || a.kind === "investment") throw notFound();
   return a;
 }
 

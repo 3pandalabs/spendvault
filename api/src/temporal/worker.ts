@@ -8,8 +8,8 @@ import { env } from "../env.js";
 import { enqueueSafely } from "../lib/ingest/queue.js";
 import { startInsightsSweep } from "../lib/insights/sweep.js";
 import { bankModeNow } from "../lib/bank/config.js";
-import { staleConnectionIds } from "../lib/bank/db.js";
-import { enqueueBankSyncSafely } from "../lib/bank/queue.js";
+import { connectionsDueWeeklyBalance, staleConnectionIds } from "../lib/bank/db.js";
+import { enqueueBalanceWorkSafely, enqueueBankSyncSafely } from "../lib/bank/queue.js";
 import * as activities from "./activities/index.js";
 import { temporalEnv } from "./env.js";
 
@@ -82,6 +82,9 @@ function startStuckSweep(): void {
 }
 
 // 0008: daily safety net for bank connections (a missed webhook). Off → nothing runs.
+// 0009: the same tick starts the WEEKLY paid balance refresh for connections with an
+// account not refreshed in ~7 days (lib/bank/db.ts claims per account, so a tick that
+// overlaps a manual refresh or a restart never pays twice).
 const BANK_SWEEP_MS = 6 * 60 * 60_000;
 function startBankSweep(): void {
   if (bankModeNow() === "off") return;
@@ -90,6 +93,9 @@ function startBankSweep(): void {
       .then(async (ids) => {
         for (const id of ids) await enqueueBankSyncSafely(id);
         if (ids.length) console.log(`spendvault-worker: queued ${ids.length} bank sync(s)`);
+        const due = await connectionsDueWeeklyBalance();
+        for (const id of due) await enqueueBalanceWorkSafely({ connectionId: id, weekly: true, firstReadDelaySec: 90 });
+        if (due.length) console.log(`spendvault-worker: queued ${due.length} weekly balance refresh(es)`);
       })
       .catch((err) => console.error("spendvault-worker: bank sweep failed", (err as Error).name));
   };

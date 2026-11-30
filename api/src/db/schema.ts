@@ -106,7 +106,7 @@ export const accounts = pgTable(
     id: id(),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     institution: text("institution").notNull(), // registry key, e.g. "hdfc", or "unknown"
-    kind: text("kind").notNull(), // credit_card | bank | unknown
+    kind: text("kind").notNull(), // credit_card | bank | cash | investment (0009, linked only: balance, no transactions) | unknown
     last4: text("last4").notNull().default(""),
     label: text("label"),
     currency: text("currency").notNull().default("INR"),
@@ -115,6 +115,14 @@ export const accounts = pgTable(
     // 0008 bank linking: the connection and provider account this row is synced from (null = statements only).
     bankConnectionId: uuid("bank_connection_id"),
     providerAccountId: text("provider_account_id"),
+    // 0009: provider institution name (banks outside lib/institutions.ts) + the linked balance.
+    institutionName: text("institution_name"),
+    /** Provider sign convention: > 0 = money owed TO the holder; a card with debt is < 0. */
+    balance: numeric("balance", { precision: 14, scale: 2 }),
+    balanceAsOf: timestamp("balance_as_of", { withTimezone: true }),
+    balanceRefreshStatus: text("balance_refresh_status"),
+    /** Last PAID refresh we asked the provider for (weekly sweep + manual button): the cost guard. */
+    balanceRequestedAt: timestamp("balance_requested_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("accounts_user_inst_kind_last4").on(t.userId, t.institution, t.kind, t.last4)],

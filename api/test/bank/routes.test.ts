@@ -116,6 +116,10 @@ beforeAll(async () => {
       claimEvent: async (id) => id !== "wh_dupe",
       idsForItem: async (_p, item) => (item === "enr_fake001" ? [ALICE_CONN] : []),
       markReauth: async () => ++state.reauth,
+      linkedAccounts: async () => [],
+      refreshBalances: async () => [],
+      nextManualRefreshAt: async () => null,
+      enqueueBalance: async () => undefined,
     }),
   );
   await app.ready();

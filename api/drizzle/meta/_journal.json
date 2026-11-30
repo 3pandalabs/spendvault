@@ -10,6 +10,7 @@
     { "idx": 5, "version": "7", "when": 1796500001000, "tag": "0005_cash_rollover_calculators", "breakpoints": true },
     { "idx": 6, "version": "7", "when": 1796500002000, "tag": "0006_business", "breakpoints": true },
     { "idx": 7, "version": "7", "when": 1796500003000, "tag": "0007_deals", "breakpoints": true },
-    { "idx": 8, "version": "7", "when": 1796500004000, "tag": "0008_bank_linking", "breakpoints": true }
+    { "idx": 8, "version": "7", "when": 1796500004000, "tag": "0008_bank_linking", "breakpoints": true },
+    { "idx": 9, "version": "7", "when": 1796500005000, "tag": "0009_linked_balances", "breakpoints": true }
   ]
 }
