@@ -4,7 +4,7 @@
 
 import { Info, ReceiptText } from "lucide-react";
 import { useId, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { usePathname } from "next/navigation";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";

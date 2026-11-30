@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2, Download, FileText, FileWarning, KeyRound, Mail, RotateCw, Trash2, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState } from "react";
 import { ReconciledBadge, SOURCE_META } from "@/components/bits";
 import { delay, Eyebrow } from "@/components/app-ui";

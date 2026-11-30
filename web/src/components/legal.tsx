@@ -1,7 +1,7 @@
 // Long-form layout for the public legal pages, in AdVault's LegalPage shape:
 // own header with a way back to the site, big title, effective date, an
 // amber-ruled summary, then prose. Server components only.
-import Link from "next/link";
+import Link from "@/components/Link";
 import { CONTAINER, CONTAINER_NARROW } from "@/components/container";
 import { Footer } from "@/components/Footer";
 import { Logo } from "@/components/Wordmark";

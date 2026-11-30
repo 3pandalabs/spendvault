@@ -4,7 +4,7 @@
 // no matching, no refunds). Owners get the full editor at /receipts/detail.
 
 import { ArrowLeft, ScanLine } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { BizPill } from "@/components/business";

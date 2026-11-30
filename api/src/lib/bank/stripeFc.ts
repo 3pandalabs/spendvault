@@ -22,11 +22,25 @@
 //   the subscription, so revoke does both).
 // - amount is in minor units; the docs' example (-1000 "Rocket Rides") implies
 //   negative = money out. AMOUNT_SIGN below is the one place to flip it.
+// - Balances (docs.stripe.com/financial-connections/balances, checked 2026-11-30):
+//   POST /accounts/:id/refresh features[]=balance starts a PAID refresh (~$0.10 per
+//   account), async: balance_refresh.status pending -> succeeded|failed, then the
+//   financial_connections.account.refreshed_balance event; re-GET the account to
+//   read balance { as_of, current: { usd: <minor> }, type: cash|credit }. Sign:
+//   "positive = money owed to the account holder, negative = owed by the account
+//   holder", credit balances included ("in most cases a credit balance has
+//   negative amounts"). A refresh is refused while pending or before
+//   balance_refresh.next_refresh_available_at, and on inactive accounts.
+//   Reading a balance already on the account is free.
+// - Investment accounts (category "investment") are kept for their BALANCE only
+//   (kind "investment"): never subscribed to transactions (that is billed too).
+//   Sessions don't filter by category (filters.account_subcategories only knows
+//   cash/credit subcategories), so whatever the user ticks comes back.
 // There is no per-connection secret: the "access token" we store (encrypted, like
 // Teller's) is just "fc:<account id>,<account id>", which the API key unlocks.
 import { z } from "zod";
 import { keyAllowed, verifyStripeSignature } from "../billing/stripeEvents.js";
-import { BankProviderError, type BankAccount, type BankProvider, type BankTxn, type Enrollment, type ProviderErrorKind, type SyncResult, type Transport, type WebhookEvent } from "./types.js";
+import { BankProviderError, type BalanceRefreshOutcome, type BankAccount, type BankProvider, type BankTxn, type Enrollment, type ProviderErrorKind, type SyncResult, type Transport, type WebhookEvent } from "./types.js";
 
 export const STRIPE_API = "https://api.stripe.com";
 export const STRIPE_JS = "https://js.stripe.com/v3";
@@ -84,7 +98,11 @@ const fcAccount = z
     subscriptions: z.array(z.string().max(40)).nullish(),
     transaction_refresh: refreshShape,
     balance: z
-      .object({ current: z.record(z.number()).nullish() })
+      .object({ as_of: z.number().int().nullish(), current: z.record(z.number()).nullish() })
+      .passthrough()
+      .nullish(),
+    balance_refresh: z
+      .object({ status: z.string().max(20), next_refresh_available_at: z.number().int().nullish() })
       .passthrough()
       .nullish(),
   })
@@ -113,25 +131,47 @@ const sessionShape = z
   })
   .passthrough();
 
+const minorToMajor = (amount: number, currency: string) => (ZERO_DECIMAL.has(currency) ? amount : Math.round(amount) / 100);
+const isoOf = (unix: number | null | undefined) => (typeof unix === "number" && unix > 0 ? new Date(unix * 1000).toISOString() : null);
+
+/** balance.current -> major units in Stripe's sign (> 0 = the holder's money; card debt < 0). Null when absent. */
+export function parseFcBalance(a: { balance?: { as_of?: number | null; current?: Record<string, number> | null } | null }): { current: number; currency: string; asOf: string } | null {
+  const cur = a.balance?.current;
+  if (!cur) return null;
+  const entries = Object.entries(cur).filter(([, v]) => Number.isFinite(v));
+  if (!entries.length) return null;
+  const [code, minor] = entries.find(([c]) => c.toLowerCase() === "usd") ?? entries[0];
+  const currency = code.toUpperCase();
+  const asOf = isoOf(a.balance?.as_of);
+  if (!asOf) return null;
+  return { current: minorToMajor(minor, currency), currency, asOf };
+}
+
+const KIND_OF: Record<string, BankAccount["kind"]> = { cash: "bank", credit: "credit_card", investment: "investment" };
+const DEFAULT_NAME: Record<BankAccount["kind"], string> = { bank: "Bank account", credit_card: "Credit card", investment: "Investment account" };
+
 export function parseFcAccount(raw: unknown): (BankAccount & { subscribed: boolean; refreshId: string | null; refreshStatus: string | null }) | null {
   const r = fcAccount.safeParse(raw);
   if (!r.success) return null;
   const a = r.data;
-  // Cash (checking/savings) and credit only: investment / other accounts carry no spend.
-  if (a.category !== "cash" && a.category !== "credit") return null;
-  const kind = a.category === "credit" ? "credit_card" : "bank";
+  // Cash (checking/savings) + credit carry spend; investment = balance only (0009); "other" is dropped.
+  const kind = Object.hasOwn(KIND_OF, a.category) ? KIND_OF[a.category] : null;
+  if (!kind) return null;
   const currencies = Object.keys(a.balance?.current ?? {});
+  const br = a.balance_refresh;
   return {
     id: a.id,
     // Webhooks name the account, not the session: db.ts resolves account ids too.
     itemId: a.id,
     institutionId: null,
     institutionName: a.institution_name?.trim() || null,
-    name: (a.display_name ?? "").trim() || (kind === "credit_card" ? "Credit card" : "Bank account"),
+    name: (a.display_name ?? "").trim() || DEFAULT_NAME[kind],
     kind,
     last4: (a.last4 ?? "").replace(/\D/g, "").slice(-4),
     currency: (currencies[0] || "usd").toUpperCase(),
     open: a.status === "active",
+    balance: parseFcBalance(a),
+    balanceRefresh: br ? { status: br.status, nextAvailableAt: isoOf(br.next_refresh_available_at) } : null,
     subscribed: (a.subscriptions ?? []).includes("transactions"),
     refreshId: a.transaction_refresh?.id ?? null,
     refreshStatus: a.transaction_refresh?.status ?? null,
@@ -205,6 +245,8 @@ const eventShape = z.object({
 });
 
 const SYNC_EVENTS = new Set(["financial_connections.account.refreshed_transactions", "financial_connections.account.reactivated"]);
+/** A paid balance refresh finished (succeeded or failed): re-read the account (free). */
+const BALANCE_EVENTS = new Set(["financial_connections.account.refreshed_balance"]);
 const REAUTH_EVENTS = new Set(["financial_connections.account.disconnected", "financial_connections.account.deactivated"]);
 
 export function stripeFcEventFrom(rawBody: string): WebhookEvent | null {
@@ -220,7 +262,7 @@ export function stripeFcEventFrom(rawBody: string): WebhookEvent | null {
   const obj = data.object;
   const isAccount = obj.object === "financial_connections.account" && fcaRe.test(obj.id);
   const itemId = isAccount ? obj.id : null;
-  const action = itemId && SYNC_EVENTS.has(type) ? "sync" : itemId && REAUTH_EVENTS.has(type) ? "reauth" : "ignore";
+  const action = !itemId ? "ignore" : SYNC_EVENTS.has(type) ? "sync" : REAUTH_EVENTS.has(type) ? "reauth" : BALANCE_EVENTS.has(type) ? "balance" : "ignore";
   return { id, type, itemId, action, reason: action === "reauth" ? type.split(".").pop()! : null };
 }
 
@@ -344,6 +386,8 @@ export function createStripeFcProvider(cfg: StripeFcConfig): StripeFcProvider {
       const out: BankTxn[] = [];
       const removedIds: string[] = [];
       for (const a of active) {
+        // Investment accounts are balance-only: never subscribe (billed) or list transactions.
+        if (a.kind === "investment") continue;
         if (!a.subscribed) {
           // First sync after linking: subscribing starts the first refresh (and daily ones after);
           // its refreshed_transactions webhook brings us back here.
@@ -384,6 +428,61 @@ export function createStripeFcProvider(cfg: StripeFcConfig): StripeFcProvider {
         if (complete) next[a.id] = a.refreshId;
       }
       return { transactions: out, removedIds, completeWindow: null, nextCursor: JSON.stringify(next) };
+    },
+
+    async refreshBalances(token, ids) {
+      const mine = new Set(accountIdsOf(token));
+      const out: BalanceRefreshOutcome[] = [];
+      for (const id of ids) {
+        if (!mine.has(id)) continue; // only accounts this connection carries
+        try {
+          // Free GET first: never pay for a refresh Stripe would refuse anyway.
+          const a = await getAccount(id);
+          if (!a || !a.open) {
+            out.push({ accountId: id, outcome: "inactive" });
+            continue;
+          }
+          const br = a.balanceRefresh;
+          if (br?.status === "pending") {
+            out.push({ accountId: id, outcome: "pending" });
+            continue;
+          }
+          if (br && br.nextAvailableAt && Date.parse(br.nextAvailableAt) > Date.now()) {
+            out.push({ accountId: id, outcome: "unavailable" });
+            continue;
+          }
+          await call("POST", `/v1/financial_connections/accounts/${encodeURIComponent(id)}/refresh`, [["features[]", "balance"]]);
+          out.push({ accountId: id, outcome: "started" });
+        } catch (err) {
+          if (err instanceof BankProviderError && (err.kind === "bad_request" || err.kind === "gone" || err.kind === "reauth")) {
+            out.push({ accountId: id, outcome: err.kind === "bad_request" ? "unavailable" : "inactive" });
+            continue;
+          }
+          out.push({ accountId: id, outcome: "failed" });
+        }
+      }
+      return out;
+    },
+
+    async adoptLinkedAccounts(token, itemId, accountHolder) {
+      if (!idRe("fcsess").test(itemId)) return null;
+      let raw: unknown;
+      try {
+        raw = await call("GET", `/v1/financial_connections/sessions/${encodeURIComponent(itemId)}`);
+      } catch (err) {
+        if (err instanceof BankProviderError && (err.kind === "gone" || err.kind === "bad_request")) return null;
+        throw err;
+      }
+      const s = sessionShape.safeParse(raw);
+      if (!s.success) return null;
+      // Same binding as enrollment: the session must belong to this connection's customer.
+      if (!accountHolder || s.data.account_holder?.type !== "customer" || s.data.account_holder.customer !== accountHolder) return null;
+      const have = accountIdsOf(token);
+      const add = s.data.accounts.data
+        .map(parseFcAccount)
+        .filter((a): a is NonNullable<typeof a> => a !== null && !have.includes(a.id))
+        .map((a) => a.id);
+      return add.length ? tokenFor([...have, ...add]) : null;
     },
 
     verifyWebhook(rawBody, headers, nowSeconds) {

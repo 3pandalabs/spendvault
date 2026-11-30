@@ -1,6 +1,6 @@
 import { FollowUs } from "@/components/FollowUs";
 import { CONTAINER, CONTAINER_NARROW } from "@/components/container";
-import Link from "next/link";
+import Link from "@/components/Link";
 
 const LINK = "text-zinc-400 hover:text-zinc-200";
 

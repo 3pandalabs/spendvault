@@ -6,7 +6,7 @@
 // press "Save these numbers" while signed in.
 
 import { Calculator, CreditCard, Flame, Landmark, PiggyBank, Plus, RotateCcw, Save, ShieldCheck, Target, Trash2, TrendingUp, Umbrella } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useMemo, useState } from "react";
 import { comparePayoff, extraPaymentSavings, fire, inflation, monthsUntil, retirement, savingsGoal, sip, emergencyFund } from "@/lib/calc";
 import { fmtCount, money, moneyExact } from "@/lib/format";

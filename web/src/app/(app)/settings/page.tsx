@@ -13,6 +13,7 @@ import { CATEGORY_KEYS, categoryColor, categoryLabel } from "@/lib/categories";
 import { useAction, useAsync } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import { BusinessSettings } from "@/components/business";
+import { LinkedAccountsPanel } from "@/components/linked-accounts";
 import { TAX_TAGS, type CategoryKey, type Currency, type MePatch } from "@/lib/types";
 
 function browserZone(): string | null {
@@ -130,6 +131,7 @@ export default function SettingsPage() {
 
         {me.features?.deals ? <DealsSettings /> : null}
 
+        <LinkedAccountsPanel />
         <RulesPanel />
         <ExportPanel />
         <DeletePanel

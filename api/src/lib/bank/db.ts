@@ -1,7 +1,7 @@
 // DB side of bank linking: connections (token encrypted with DATA_KEY), account
 // mapping, the sync itself and webhook bookkeeping. The ONLY module that ever
 // decrypts an access token; it never logs, returns or throws one.
-import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { accounts, bankConnections, bankEvents, transactions, users } from "../../db/schema.js";
 import { env } from "../../env.js";
@@ -66,21 +66,79 @@ export async function connectionOf(userId: string, id: string): Promise<ConnRow 
   return r ?? null;
 }
 
-const instKeyOf = (a: { institutionId: string | null; institutionName: string | null }) =>
-  institutionByKey(a.institutionId)?.key ?? institutionFromText(a.institutionName)?.key ?? "unknown";
+/** Registry key, else a provider-name key ("x_robinhood") so two unknown banks never share one accounts row (0009). */
+export const instKeyOf = (a: { institutionId: string | null; institutionName: string | null }) => {
+  const known = institutionByKey(a.institutionId)?.key ?? institutionFromText(a.institutionName)?.key;
+  if (known) return known;
+  const slug = (a.institutionName ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+  return slug ? `x_${slug}` : "unknown";
+};
 
-/** Maps provider accounts onto accounts rows: one already known from statements (institution + kind + last4) is reused. */
-async function mapAccounts(userId: string, connectionId: string, list: BankAccount[]) {
+/**
+ * Maps provider accounts onto accounts rows. A row already linked to the same provider
+ * account is updated in place (even if it was saved as "unknown" before 0009); else one
+ * known from statements (institution + kind + last4) is reused; else a new row.
+ * A balance the provider already has (free) is stored when it is at least as new as ours.
+ */
+async function mapAccounts(userId: string, connectionId: string, list: BankAccount[], fallbackInstitution: string | null = null) {
   for (const a of list) {
-    await db
-      .insert(accounts)
-      .values({ userId, institution: instKeyOf(a), kind: a.kind, last4: a.last4, label: a.name.slice(0, 80), currency: a.currency, bankConnectionId: connectionId, providerAccountId: a.id })
-      .onConflictDoUpdate({
-        target: [accounts.userId, accounts.institution, accounts.kind, accounts.last4],
-        set: { bankConnectionId: connectionId, providerAccountId: a.id, currency: a.currency },
-      });
+    const instName = (a.institutionName ?? fallbackInstitution)?.slice(0, 200) ?? null;
+    const [linked] = await db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(eq(accounts.userId, userId), eq(accounts.providerAccountId, a.id)))
+      .limit(1);
+    let rowId: string | undefined = linked?.id;
+    if (rowId) {
+      await db
+        .update(accounts)
+        .set({ bankConnectionId: connectionId, currency: a.currency, institutionName: sql`coalesce(${accounts.institutionName}, ${instName})` })
+        .where(and(eq(accounts.id, rowId), eq(accounts.userId, userId)));
+    } else {
+      const [row] = await db
+        .insert(accounts)
+        .values({
+          userId,
+          institution: instKeyOf({ institutionId: a.institutionId, institutionName: instName }),
+          institutionName: instName,
+          kind: a.kind,
+          last4: a.last4,
+          label: a.name.slice(0, 80),
+          currency: a.currency,
+          bankConnectionId: connectionId,
+          providerAccountId: a.id,
+        })
+        .onConflictDoUpdate({
+          target: [accounts.userId, accounts.institution, accounts.kind, accounts.last4],
+          set: { bankConnectionId: connectionId, providerAccountId: a.id, currency: a.currency, institutionName: sql`coalesce(${accounts.institutionName}, excluded.institution_name)` },
+        })
+        .returning({ id: accounts.id });
+      rowId = row?.id;
+    }
+    if (rowId) await storeBalance(userId, rowId, a);
   }
 }
+
+/** Saves the provider's balance on our row when it is at least as new as the stored one; also the refresh state. */
+async function storeBalance(userId: string, accountId: string, a: BankAccount) {
+  const set: Partial<typeof accounts.$inferInsert> = {};
+  if (a.balanceRefresh) set.balanceRefreshStatus = a.balanceRefresh.status.slice(0, 20);
+  if (Object.keys(set).length) await db.update(accounts).set(set).where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)));
+  const b = a.balance;
+  if (!b || b.currency !== a.currency || !Number.isFinite(b.current)) return;
+  const asOf = new Date(b.asOf);
+  if (Number.isNaN(asOf.getTime())) return;
+  await db
+    .update(accounts)
+    .set({ balance: toDbSigned(b.current), balanceAsOf: asOf })
+    .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId), or(isNull(accounts.balanceAsOf), lte(accounts.balanceAsOf, asOf))));
+}
+
+const toDbSigned = (v: number) => (Math.round(v * 100) / 100).toFixed(2);
 
 /** Stores a new enrollment (token encrypted). The same enrollment for ANOTHER user is refused. */
 export async function createConnection(userId: string, provider: BankProvider, e: Enrollment, list: BankAccount[]) {
@@ -106,7 +164,7 @@ export async function createConnection(userId: string, provider: BankProvider, e
   const [row] = existing
     ? await db.update(bankConnections).set(values).where(eq(bankConnections.id, existing.id)).returning()
     : await db.insert(bankConnections).values(values).returning();
-  await mapAccounts(userId, row.id, list);
+  await mapAccounts(userId, row.id, list, institutionName);
   return row;
 }
 
@@ -158,7 +216,7 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
     }
     throw err; // transient: Temporal retries
   }
-  await mapAccounts(userId, conn.id, list);
+  await mapAccounts(userId, conn.id, list, conn.institutionName);
 
   const acctRows = await db
     .select({ id: accounts.id, institution: accounts.institution, last4: accounts.last4, currency: accounts.currency, providerAccountId: accounts.providerAccountId })
@@ -340,4 +398,177 @@ export async function staleConnectionIds(limit = 200): Promise<string[]> {
     .where(and(eq(bankConnections.status, "active"), or(isNull(bankConnections.lastSyncedAt), lt(bankConnections.lastSyncedAt, sql`now() - interval '20 hours'`))))
     .limit(limit);
   return rows.map((r) => r.id);
+}
+
+// ---------------------------------------------------------------- balances (0009)
+//
+// Stripe charges per balance refresh per account (~$0.10), so a PAID refresh only
+// happens after an atomic claim on accounts.balance_requested_at:
+//   - weekly: the worker sweep claims accounts not asked for in WEEKLY_MS;
+//   - manual: POST /bank/balances/refresh claims accounts not asked for in MANUAL_MS.
+// Both share the column, so a manual refresh also pushes the weekly one back.
+// Reading a balance the provider already has (listAccounts, webhook, poll) is free.
+
+export const MANUAL_REFRESH_MS = 6 * 60 * 60_000;
+/** A little under 7 days so the 6-hourly sweep doesn't drift a whole tick later every week. */
+export const WEEKLY_REFRESH_MS = 7 * 24 * 60 * 60_000 - 6 * 60 * 60_000;
+
+export type BalanceRefreshResult = { connectionId: string; started: number; skipped: number };
+
+/**
+ * Claims this connection's due accounts (requested before now - minAgeMs, or never) and asks
+ * the provider for a paid refresh. Claimed accounts stay claimed even if Stripe refuses, so a
+ * failing account can't be retried (and billed) in a loop. Free first: adopts accounts the
+ * original session linked that the token doesn't carry yet (investment, pre-0009).
+ */
+export async function refreshConnectionBalances(connectionId: string, source: ProviderSource, minAgeMs: number, userId?: string): Promise<BalanceRefreshResult> {
+  const res: BalanceRefreshResult = { connectionId, started: 0, skipped: 0 };
+  const [conn] = await db
+    .select()
+    .from(bankConnections)
+    .where(and(eq(bankConnections.id, connectionId), userId ? eq(bankConnections.userId, userId) : undefined))
+    .limit(1);
+  const provider = conn ? resolve(source, conn.provider) : null;
+  if (!conn || !conn.accessTokenEnc || conn.status !== "active" || !provider?.refreshBalances) return res;
+  let token = decryptString(conn.accessTokenEnc, env.DATA_KEY);
+  if (provider.adoptLinkedAccounts) {
+    try {
+      const next = await provider.adoptLinkedAccounts(token, conn.providerItemId, conn.providerUserId);
+      if (next) {
+        await db.update(bankConnections).set({ accessTokenEnc: encrypt(next, env.DATA_KEY) }).where(eq(bankConnections.id, conn.id));
+        token = next;
+        await mapAccounts(conn.userId, conn.id, await provider.listAccounts(token), conn.institutionName);
+        ingestLog.info({ userId: conn.userId, connectionId: conn.id }, "bank connection adopted linked accounts");
+      }
+    } catch (err) {
+      ingestLog.warn({ userId: conn.userId, connectionId: conn.id, err: errKind(err) }, "adopting linked accounts failed");
+    }
+  }
+  const cutoff = new Date(Date.now() - minAgeMs);
+  const claimed = await db
+    .update(accounts)
+    .set({ balanceRequestedAt: new Date() })
+    .where(
+      and(
+        eq(accounts.userId, conn.userId),
+        eq(accounts.bankConnectionId, conn.id),
+        isNotNull(accounts.providerAccountId),
+        or(isNull(accounts.balanceRequestedAt), lt(accounts.balanceRequestedAt, cutoff)),
+      ),
+    )
+    .returning({ id: accounts.id, pid: accounts.providerAccountId });
+  if (!claimed.length) return res;
+  const outcomes = await provider.refreshBalances(
+    token,
+    claimed.map((c) => c.pid!),
+  );
+  const started = new Set(outcomes.filter((o) => o.outcome === "started").map((o) => o.accountId));
+  const pendingIds = claimed.filter((c) => started.has(c.pid!)).map((c) => c.id);
+  if (pendingIds.length) await db.update(accounts).set({ balanceRefreshStatus: "pending" }).where(and(eq(accounts.userId, conn.userId), inArray(accounts.id, pendingIds)));
+  res.started = started.size;
+  res.skipped = claimed.length - started.size;
+  ingestLog.info({ userId: conn.userId, connectionId: conn.id, started: res.started, skipped: res.skipped }, "bank balance refresh requested");
+  return res;
+}
+
+/** Free re-read of every account of the connection (after a refresh / its webhook). Returns how many are still pending. */
+export async function readConnectionBalances(connectionId: string, source: ProviderSource): Promise<{ status: "ok" | "skipped"; pending: number }> {
+  const [conn] = await db.select().from(bankConnections).where(eq(bankConnections.id, connectionId)).limit(1);
+  const provider = conn ? resolve(source, conn.provider) : null;
+  if (!conn || !conn.accessTokenEnc || conn.status === "revoked" || !provider) return { status: "skipped", pending: 0 };
+  const list = await provider.listAccounts(decryptString(conn.accessTokenEnc, env.DATA_KEY));
+  await mapAccounts(conn.userId, conn.id, list, conn.institutionName);
+  return { status: "ok", pending: list.filter((a) => a.balanceRefresh?.status === "pending").length };
+}
+
+/** The caller's active connections (manual refresh fans out over these). */
+export async function activeConnectionIdsOf(userId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: bankConnections.id })
+    .from(bankConnections)
+    .where(and(eq(bankConnections.userId, userId), eq(bankConnections.status, "active")));
+  return rows.map((r) => r.id);
+}
+
+/** When the caller's next manual refresh can start (oldest claim + MANUAL_REFRESH_MS), null = now. */
+export async function nextManualRefreshAt(userId: string): Promise<string | null> {
+  const rows = await db
+    .select({ at: accounts.balanceRequestedAt })
+    .from(accounts)
+    .innerJoin(bankConnections, eq(bankConnections.id, accounts.bankConnectionId))
+    .where(and(eq(accounts.userId, userId), eq(bankConnections.status, "active"), ne(bankConnections.provider, "teller"), isNotNull(accounts.providerAccountId)));
+  if (!rows.length) return null;
+  if (rows.some((r) => !r.at)) return null;
+  const oldest = Math.min(...rows.map((r) => r.at!.getTime()));
+  const next = oldest + MANUAL_REFRESH_MS;
+  return next > Date.now() ? new Date(next).toISOString() : null;
+}
+
+/** Active connections with an account whose last paid refresh is older than the weekly window (worker sweep). */
+export async function connectionsDueWeeklyBalance(limit = 200): Promise<string[]> {
+  const cutoff = new Date(Date.now() - WEEKLY_REFRESH_MS);
+  const rows = await db
+    .selectDistinct({ id: bankConnections.id })
+    .from(bankConnections)
+    .innerJoin(accounts, eq(accounts.bankConnectionId, bankConnections.id))
+    .where(
+      and(
+        eq(bankConnections.status, "active"),
+        ne(bankConnections.provider, "teller"), // Teller has no paid refresh here
+        isNotNull(accounts.providerAccountId),
+        or(isNull(accounts.balanceRequestedAt), lt(accounts.balanceRequestedAt, cutoff)),
+      ),
+    )
+    .limit(limit);
+  return rows.map((r) => r.id);
+}
+
+/** Linked accounts for GET /bank/accounts (no provider ids, no token). */
+export async function linkedAccountsOf(userId: string) {
+  const rows = await db
+    .select({
+      id: accounts.id,
+      connectionId: accounts.bankConnectionId,
+      connectionStatus: bankConnections.status,
+      provider: bankConnections.provider,
+      connInstitution: bankConnections.institutionName,
+      institution: accounts.institution,
+      institutionName: accounts.institutionName,
+      label: accounts.label,
+      kind: accounts.kind,
+      last4: accounts.last4,
+      currency: accounts.currency,
+      includeInNetWorth: accounts.includeInNetWorth,
+      balance: accounts.balance,
+      balanceAsOf: accounts.balanceAsOf,
+      refreshStatus: accounts.balanceRefreshStatus,
+      requestedAt: accounts.balanceRequestedAt,
+    })
+    .from(accounts)
+    .innerJoin(bankConnections, and(eq(bankConnections.id, accounts.bankConnectionId), eq(bankConnections.userId, userId)))
+    .where(eq(accounts.userId, userId))
+    .orderBy(bankConnections.createdAt, accounts.createdAt);
+  return rows.map((r) => ({
+    id: r.id,
+    connectionId: r.connectionId,
+    connectionStatus: r.connectionStatus,
+    institutionName: institutionByKey(r.institution)?.name ?? r.institutionName ?? r.connInstitution ?? null,
+    label: r.label,
+    kind: r.kind,
+    last4: r.last4,
+    currency: r.currency,
+    includeInNetWorth: r.includeInNetWorth,
+    balance: r.balance === null ? null : Number(r.balance),
+    balanceAsOf: r.balanceAsOf ? r.balanceAsOf.toISOString() : null,
+    refreshStatus: r.refreshStatus,
+    lastRefreshRequestedAt: r.requestedAt ? r.requestedAt.toISOString() : null,
+    canRefresh: r.provider !== "teller",
+  }));
+}
+
+/** Manual refresh: every active connection of the caller, accounts not asked for in MANUAL_REFRESH_MS. */
+export async function refreshBalancesForUser(userId: string, source: ProviderSource): Promise<BalanceRefreshResult[]> {
+  const out: BalanceRefreshResult[] = [];
+  for (const id of await activeConnectionIdsOf(userId)) out.push(await refreshConnectionBalances(id, source, MANUAL_REFRESH_MS, userId));
+  return out;
 }

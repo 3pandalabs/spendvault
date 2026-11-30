@@ -4,7 +4,7 @@
 // business-vs-personal card and the accountant "Viewing <business>" switcher.
 
 import { Briefcase, Building2, User } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState } from "react";
 import { ErrorText, Field, Panel, PanelTitle, Spinner, Toggle, selectClass } from "@/components/common";
 import { Button } from "@/components/ui/button";

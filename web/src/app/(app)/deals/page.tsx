@@ -1,7 +1,7 @@
 "use client";
 
 import { Tag } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState } from "react";
 import { delay, Eyebrow, InfoTip, InsightTabs } from "@/components/app-ui";
 import { EmptyState, ErrorText, LoadError, PageHeader, Panel, PanelTitle, Skeleton } from "@/components/common";

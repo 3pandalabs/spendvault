@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, MailCheck } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { ErrorText, Field } from "@/components/common";

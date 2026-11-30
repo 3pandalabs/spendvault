@@ -4,7 +4,8 @@
 // (the default) the API reports everyone as Plus, so none of this shows.
 
 import { Sparkles } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
+import { APP_PAYMENTS_MESSAGE, useInAndroidApp } from "@/lib/appPayments";
 import type { PlusFeature } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -21,17 +22,25 @@ const WHAT: Record<PlusFeature, string> = {
   bank_sync: "Connect your bank",
 };
 
-/** "This is part of SpendVault Plus" with a link to the Plan page. */
+/**
+ * "This is part of SpendVault Plus" with a link to the Plan page. Inside the
+ * Android app: no link, just the neutral no-payments line (lib/appPayments.ts).
+ */
 export function PlusRequiredNote({ feature, className }: { feature: PlusFeature; className?: string }) {
+  const inApp = useInAndroidApp();
   return (
     <div className={cn("flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-400/[0.06] px-3 py-2.5 text-sm", className)} role="status">
       <span className="inline-flex items-center gap-2 text-amber-100">
         <Sparkles className="size-4 shrink-0 text-amber-300" aria-hidden />
         {WHAT[feature]} is part of SpendVault Plus.
       </span>
-      <Link href="/plan" className="font-medium text-accent-strong hover:underline">
-        See Plan
-      </Link>
+      {inApp ? (
+        <span className="text-fg-muted">{APP_PAYMENTS_MESSAGE}</span>
+      ) : (
+        <Link href="/plan" className="font-medium text-accent-strong hover:underline">
+          See Plan
+        </Link>
+      )}
     </div>
   );
 }

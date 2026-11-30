@@ -1,7 +1,7 @@
 "use client";
 
 import { LogOut, Mail, UserPlus, Users, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState } from "react";
 import { ACCOUNT_TABS, Eyebrow, SubTabs } from "@/components/app-ui";
 import { EmptyState, ErrorText, LoadError, PageHeader, Panel, PanelTitle, Skeleton, Spinner } from "@/components/common";

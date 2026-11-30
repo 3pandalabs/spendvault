@@ -3,7 +3,7 @@
 // Credit card dues + utilization (GET /cards). Styles: app/(app)/app.css.
 
 import { AlertTriangle, CreditCard } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { delay, InfoTip, ProgressBar } from "@/components/app-ui";
 import { Panel, PanelTitle } from "@/components/common";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";

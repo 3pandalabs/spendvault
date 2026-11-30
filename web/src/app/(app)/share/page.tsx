@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2, FileText, Share2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { EmptyState, ErrorText, Loading, PageHeader, Spinner } from "@/components/common";
 import { checkFiles } from "@/components/UploadZone";

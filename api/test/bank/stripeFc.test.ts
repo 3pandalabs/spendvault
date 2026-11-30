@@ -39,10 +39,13 @@ describe("provider selection", () => {
 });
 
 describe("FC parsing", () => {
-  it("accounts: cash → bank, credit → card, investment dropped", () => {
+  it("accounts: cash → bank, credit → card, investment → investment (balance only), other dropped", () => {
     expect(parseFcAccount(CARD)).toMatchObject({ id: CARD.id, kind: "credit_card", last4: "4242", institutionName: "Chase", currency: "USD", open: true, subscribed: false });
     expect(parseFcAccount(CHECKING)).toMatchObject({ kind: "bank", name: "Total Checking", last4: "0099" });
-    expect(parseFcAccount(INVEST)).toBeNull();
+    expect(parseFcAccount(INVEST)).toMatchObject({ kind: "investment", name: "Brokerage", last4: "7777" });
+    expect(parseFcAccount({ ...INVEST, display_name: null })!.name).toBe("Investment account");
+    expect(parseFcAccount({ ...INVEST, category: "other" })).toBeNull();
+    expect(parseFcAccount({ ...INVEST, category: "toString" })).toBeNull();
     expect(parseFcAccount({ ...CHECKING, status: "disconnected" })!.open).toBe(false);
     expect(parseFcAccount({ id: "acct_x" })).toBeNull();
   });
@@ -70,7 +73,8 @@ describe("FC parsing", () => {
   it("webhook events map to sync / reauth / ignore by account id", () => {
     expect(stripeFcEventFrom(event("financial_connections.account.refreshed_transactions", { id: CARD.id, object: "financial_connections.account" }))).toMatchObject({ action: "sync", itemId: CARD.id });
     expect(stripeFcEventFrom(event("financial_connections.account.disconnected", { id: CARD.id, object: "financial_connections.account" }))).toMatchObject({ action: "reauth", reason: "disconnected" });
-    expect(stripeFcEventFrom(event("financial_connections.account.refreshed_balance", { id: CARD.id, object: "financial_connections.account" }))).toMatchObject({ action: "ignore" });
+    expect(stripeFcEventFrom(event("financial_connections.account.refreshed_balance", { id: CARD.id, object: "financial_connections.account" }))).toMatchObject({ action: "balance", itemId: CARD.id });
+    expect(stripeFcEventFrom(event("financial_connections.account.refreshed_balance", { id: "cs_x", object: "checkout.session" }))).toMatchObject({ action: "ignore", itemId: null });
     expect(stripeFcEventFrom(event("checkout.session.completed", { id: "cs_test_1", object: "checkout.session" }))).toMatchObject({ action: "ignore", itemId: null });
     expect(stripeFcEventFrom("{nope")).toBeNull();
   });
@@ -97,7 +101,7 @@ describe("FC provider (fake Stripe API)", () => {
     const p = createStripeFcProvider({ secretKey: "rk_test_fake", webhookSecret: WHSEC, transport: f.transport });
     const e = await p.exchangeEnrollment({ sessionId: SESSION_ID }, { nonce: null, accountHolder: CUSTOMER });
     expect(e).toMatchObject({ itemId: SESSION_ID, providerUserId: CUSTOMER, institutionName: "Chase" });
-    expect(accountIdsOf(e.accessToken)).toEqual([CARD.id, CHECKING.id]); // investment left out
+    expect(accountIdsOf(e.accessToken)).toEqual([CARD.id, CHECKING.id, INVEST.id]); // investment kept for its balance (0009)
     await expect(p.exchangeEnrollment({ sessionId: SESSION_ID }, { nonce: null, accountHolder: "cus_SomeoneElse" })).rejects.toMatchObject({ code: "session_not_yours" });
     await expect(p.exchangeEnrollment({ sessionId: SESSION_ID }, { nonce: null, accountHolder: null })).rejects.toMatchObject({ status: 400 });
     await expect(p.exchangeEnrollment({ sessionId: "fcsess_Other" }, { nonce: null, accountHolder: CUSTOMER })).rejects.toMatchObject({ code: "unknown_session" });
@@ -213,6 +217,10 @@ describe("bank routes with BANK_PROVIDER=stripe_fc", () => {
         claimEvent: async (id) => id !== "evt_dupe",
         idsForItem: async (_p, item) => (item === CARD.id ? [ALICE_CONN] : []),
         markReauth: async (_p, item) => (st.reauth.push(item), 1),
+        linkedAccounts: async () => [],
+        refreshBalances: async () => [],
+        nextManualRefreshAt: async () => null,
+        enqueueBalance: async () => undefined,
       }),
     );
     await app.ready();

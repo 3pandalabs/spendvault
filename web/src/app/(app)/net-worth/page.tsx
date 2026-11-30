@@ -1,14 +1,15 @@
 "use client";
 
-import { Building2, CreditCard, Landmark, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
+import { Building2, CreditCard, Landmark, Plus, Trash2, TrendingUp } from "lucide-react";
+import Link from "@/components/Link";
 import { useState } from "react";
 import { delay, Eyebrow, InfoTip, parseAmount } from "@/components/app-ui";
 import { ErrorText, LoadError, PageHeader, Panel, PanelTitle, selectClass, Skeleton, Spinner } from "@/components/common";
+import { LinkedAccountsPanel } from "@/components/linked-accounts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { addNetWorthItem, deleteNetWorthItem, errorMessage, getNetWorth, setAccountInNetWorth, updateNetWorthItem } from "@/lib/api";
-import { fmtDate, money } from "@/lib/format";
+import { fmtDate, fmtTimestamp, money } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import type { NetWorth, NetWorthItem, NetWorthItemType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -30,7 +31,7 @@ export default function NetWorthPage() {
   const nw = useAsync(getNetWorth, "net-worth");
   return (
     <>
-      <PageHeader eyebrow="More" title="Net worth" subtitle="What you own minus what you owe, from your statements plus anything you add." />
+      <PageHeader eyebrow="More" title="Net worth" subtitle="What you own minus what you owe, from your statements and linked banks plus anything you add." />
       {nw.error ? (
         <LoadError error={nw.error} onRetry={nw.reload} />
       ) : !nw.data ? (
@@ -70,8 +71,8 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
         <div className="flex items-start justify-between gap-3">
           <Eyebrow>Net worth</Eyebrow>
           <InfoTip label="How net worth is worked out">
-            Assets (bank balances + what you add) minus liabilities (card balances + loans you add). Bank and card balances come from the closing
-            balance on each account&apos;s latest statement, so they&apos;re as fresh as that statement. Only {cur} accounts count.
+            Assets (bank and investment balances + what you add) minus liabilities (card balances + loans you add). Each account uses whichever is
+            newer: the closing balance on its latest statement, or the balance from your linked bank. Only {cur} accounts count.
           </InfoTip>
         </div>
         <p className={cn("spa-display mt-2 text-4xl font-extrabold tabular sm:text-5xl", n.netWorth < 0 && "text-red-300")}>
@@ -87,7 +88,7 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
             <p className="font-semibold text-red-300 tabular">{money(n.liabilities, cur)}</p>
           </div>
         </div>
-        {n.asOf ? <p className="mt-2 text-xs text-fg-muted">Statement balances as of {fmtDate(n.asOf)} or later.</p> : null}
+        {n.asOf ? <p className="mt-2 text-xs text-fg-muted">Account balances as of {fmtDate(n.asOf)} or later.</p> : null}
       </section>
 
       <ErrorText>{error}</ErrorText>
@@ -95,7 +96,7 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
       <Panel className="spa-in" style={delay(0.05)}>
         <PanelTitle>
           <span className="inline-flex items-center gap-2">
-            <Landmark className="size-4" aria-hidden /> From your statements
+            <Landmark className="size-4" aria-hidden /> Your accounts
           </span>
         </PanelTitle>
         {statementAccounts.length === 0 ? (
@@ -104,12 +105,12 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
             <Link href="/documents" className="text-accent-strong hover:underline">
               Add a statement
             </Link>{" "}
-            and its closing balance shows up here.
+            or connect your bank and its balance shows up here.
           </p>
         ) : (
           <ul className="divide-y divide-line">
             {statementAccounts.map((a) => {
-              const Icon = a.kind === "credit_card" ? CreditCard : Building2;
+              const Icon = a.kind === "credit_card" ? CreditCard : a.kind === "investment" ? TrendingUp : Building2;
               return (
                 <li key={a.accountId} className="flex items-center justify-between gap-3 py-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -118,10 +119,12 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
                       <p className={cn("truncate text-sm font-medium", !a.counted && "text-fg-muted")}>{a.label}</p>
                       <p className="text-xs text-fg-muted">
                         {a.balance == null
-                          ? "No closing balance read yet"
+                          ? "No balance yet"
                           : a.currency !== cur
                             ? `${a.currency} account, not counted`
-                            : `${a.side === "liability" ? "Owed" : "Balance"} · ${a.asOf ? fmtDate(a.asOf) : ""}`}
+                            : `${a.side === "liability" ? "Owed" : "Balance"} · ${
+                                a.source === "linked" ? `linked bank, ${a.balanceAt ? fmtTimestamp(a.balanceAt) : fmtDate(a.asOf)}` : `statement, ${a.asOf ? fmtDate(a.asOf) : ""}`
+                              }`}
                       </p>
                     </div>
                   </div>
@@ -151,6 +154,8 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
           </ul>
         )}
       </Panel>
+
+      <LinkedAccountsPanel onRefreshed={reload} className="spa-in" />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <ItemsPanel title="Assets you add" items={assets} currency={cur} busy={busy} act={act} />

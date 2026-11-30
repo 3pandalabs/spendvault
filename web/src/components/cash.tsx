@@ -5,7 +5,7 @@
 // on phones. Also edits/deletes an existing manual transaction.
 
 import { Banknote, Pencil, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useMemo, useState } from "react";
 import { addManualTransaction, deleteManualTransaction, errorMessage, listAccounts, listCategories, updateManualTransaction } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
@@ -38,7 +38,8 @@ export function CashSpendForm({ initial, onDone, onCancel, compact }: { initial?
   const [error, setError] = useState<string | null>(null);
 
   const cashAcct = accts.data?.items.find((a) => a.kind === "cash");
-  const otherAccts = (accts.data?.items ?? []).filter((a) => a.kind !== "cash");
+  // Investment accounts (linked, balance only) never take spend rows; the API 404s them too.
+  const otherAccts = (accts.data?.items ?? []).filter((a) => a.kind !== "cash" && a.kind !== "investment");
   const categoryOptions = useMemo(() => cats.data?.items ?? [], [cats.data]);
   const value = parseAmount(amount);
   const sym = me.baseCurrency === "INR" ? "₹" : "$";

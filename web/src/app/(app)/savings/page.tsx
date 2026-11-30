@@ -1,7 +1,7 @@
 "use client";
 
 import { Copy, Lightbulb, PiggyBank, Receipt, Repeat } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { InsightTabs } from "@/components/app-ui";
 import { CategoryChip } from "@/components/bits";
 import { EmptyState, LoadError, PageHeader, Panel, PanelTitle, Skeleton } from "@/components/common";

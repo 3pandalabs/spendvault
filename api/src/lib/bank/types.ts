@@ -23,12 +23,22 @@ export type BankAccount = {
   institutionId: string | null;
   institutionName: string | null;
   name: string;
-  /** Our accounts.kind: credit_card | bank. */
-  kind: "credit_card" | "bank";
+  /** Our accounts.kind: credit_card | bank | investment (balance only: never subscribed to or synced for transactions). */
+  kind: "credit_card" | "bank" | "investment";
   last4: string;
   currency: string;
   open: boolean;
+  /**
+   * The balance the provider already has (free to read), major units, PROVIDER sign:
+   * > 0 = money owed to the holder, < 0 = owed by them (card debt). Undefined/null = none.
+   */
+  balance?: { current: number; currency: string; asOf: string } | null;
+  /** State of the latest paid balance refresh, when the provider has one. */
+  balanceRefresh?: { status: string; nextAvailableAt: string | null } | null;
 };
+
+/** What a paid balance refresh did per provider account. */
+export type BalanceRefreshOutcome = { accountId: string; outcome: "started" | "pending" | "unavailable" | "inactive" | "failed" };
 
 export type BankTxn = {
   id: string; // provider transaction id
@@ -65,7 +75,7 @@ export type WebhookEvent = {
   /** Enrollment / item the event is about, when it has one. */
   itemId: string | null;
   /** What we do with it. */
-  action: "sync" | "reauth" | "ignore";
+  action: "sync" | "reauth" | "balance" | "ignore";
   reason: string | null;
 };
 
@@ -95,6 +105,18 @@ export interface BankProvider {
   verifyWebhook(rawBody: string, headers: Record<string, string | string[] | undefined>, nowSeconds?: number): WebhookEvent | null;
   /** Revokes our access at the provider (stops billing). */
   revoke(accessToken: string): Promise<void>;
+  /**
+   * Optional (Stripe FC): asks the provider for a fresh balance on these provider account ids.
+   * PAID per account (~$0.10 on Stripe): callers must rate-limit (lib/bank/db.ts claims first).
+   * The result arrives later (webhook / re-read via listAccounts).
+   */
+  refreshBalances?(accessToken: string, accountIds: string[]): Promise<BalanceRefreshOutcome[]>;
+  /**
+   * Optional (Stripe FC): accounts the user linked in the original session that the token
+   * doesn't carry yet (e.g. investment accounts dropped before 0009). Free. Returns the new
+   * token, or null when nothing changed.
+   */
+  adoptLinkedAccounts?(accessToken: string, itemId: string, accountHolder: string | null): Promise<string | null>;
 }
 
 /** Minimal HTTP transport so providers stay testable (lib/bank/transport.ts is the mTLS one). */
