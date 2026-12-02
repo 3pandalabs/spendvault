@@ -176,6 +176,8 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
   const pending = d.month === thisMonth ? d.pending : null;
 
   const monthTxns = txns.data?.items ?? [];
+  // Recent transactions: the newest 10 across all months (pending included), not just the month shown.
+  const latest = useAsync(() => listTransactions({ limit: 10 }), "dash-latest-txns");
   const minMissing = MISSING_RECEIPT_MIN[cur] ?? 20;
   const missing = monthTxns.filter((x) => !x.pending && x.direction === "debit" && !x.receiptId && RECEIPT_WORTHY.has(x.category) && x.amount >= minMissing);
 
@@ -290,7 +292,7 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <RecentTransactions items={monthTxns} loading={txns.loading && !txns.data} error={txns.error} retry={txns.reload} range={range} />
+        <RecentTransactions items={latest.data?.items ?? []} loading={latest.loading && !latest.data} error={latest.error} retry={latest.reload} />
         <AlertsPanel alerts={d.recentAlerts} />
       </div>
 
@@ -606,20 +608,18 @@ function RecentTransactions({
   loading,
   error,
   retry,
-  range,
 }: {
   items: Transaction[];
   loading: boolean;
   error: unknown;
   retry: () => void;
-  range: { from: string; to: string };
 }) {
-  const recent = items.slice(0, 8);
+  const recent = items.slice(0, 10);
   return (
     <Panel className="lg:col-span-3">
       <PanelTitle
         aside={
-          <Link href={`/transactions?from=${range.from}&to=${range.to}`} className="text-sm text-accent-strong hover:underline">
+          <Link href="/transactions" className="text-sm text-accent-strong hover:underline">
             See all
           </Link>
         }
@@ -635,7 +635,7 @@ function RecentTransactions({
           ))}
         </div>
       ) : recent.length === 0 ? (
-        <p className="text-sm text-fg-muted">No transactions this month.</p>
+        <p className="text-sm text-fg-muted">No transactions yet.</p>
       ) : (
         <ul className="-mx-2 divide-y divide-line">
           {recent.map((x) => (
