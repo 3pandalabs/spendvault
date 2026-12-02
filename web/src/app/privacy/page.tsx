@@ -30,7 +30,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="November 28, 2026"
+      updated="December 2, 2026"
       toc={TOC}
       intro={
         <>
@@ -58,6 +58,11 @@ export default function PrivacyPage() {
           <li>
             We never sell your data or share your statements with anyone. We may show you offers from partners that match your spending; see{" "}
             <A href="#partner-offers">Partner offers</A>. You can export or delete everything at any time.
+          </li>
+          <li>
+            PennyVault, our saving-habits app, signs you in with your SpendVault account. Everything it shows (your goals and saving rules)
+            is stored here in SpendVault under this policy; PennyVault keeps nothing on its own servers. Deleting your SpendVault account
+            deletes it for both.
           </li>
           <li>
             US residents: see <A href="#us-rights">Your rights in the US</A>. India users: see{" "}
