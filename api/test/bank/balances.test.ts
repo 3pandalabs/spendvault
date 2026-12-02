@@ -3,12 +3,16 @@
 // the routes' cost guard (manual refresh rate limit). Fake Stripe API, no Postgres.
 import { createHmac } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:1/never";
-process.env.JWT_SECRET ??= "test-secret-test-secret-test-secret";
-process.env.DATA_KEY ??= "0".repeat(64);
-process.env.BILLING = "off";
+// Imports are hoisted above plain statements, so the env must be set in vi.hoisted:
+// otherwise src/env.ts (via lib/bank/db.ts → db/index.ts) throws in CI, where there is no .env.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:1/never";
+  process.env.JWT_SECRET ??= "test-secret-test-secret-test-secret";
+  process.env.DATA_KEY ??= "0".repeat(64);
+  process.env.BILLING = "off";
+});
 
 import { bankLinkingAllowed, connectionView, type BankMode } from "../../src/lib/bank/gate.js";
 import { createStripeFcProvider, parseFcAccount, parseFcBalance, tokenFor } from "../../src/lib/bank/stripeFc.js";
