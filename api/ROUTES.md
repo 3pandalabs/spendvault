@@ -147,7 +147,7 @@ Sync (`bankSyncWorkflow`, id `bank-<connectionId>`; PROCESS_INLINE → in-proces
 - `GET /categories` → `{ items: Array<{ key, label, essential: boolean, spend: boolean }> }` (public)
 
 ## Dashboard
-- `GET /dashboard?month=YYYY-MM&scope=me|household&member=all|<userId>` (default: latest month with data, else current; `availableMonths` = months with data, newest first, plus the current month at the top when the user has any data but none yet this month; `scope=household` combines members' transactions in the caller's base currency, account labels get the partner's first name, `recentAlerts` is empty and the planning fields below are null) →
+- `GET /dashboard?month=YYYY-MM&scope=me|household&member=all|<userId>` (default: the current month in the user's time zone, even before anything has posted; `availableMonths` = months with data, newest first, plus the current month at the top when the user has any data but none yet this month; `scope=household` combines members' transactions in the caller's base currency, account labels get the partner's first name, `recentAlerts` is empty and the planning fields below are null) →
   ```
   { month, currency, availableMonths: string[],
     totals: { spend, previousMonthSpend, avg3MonthSpend, income, txnCount },

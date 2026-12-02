@@ -61,9 +61,9 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       const household = req.query.scope === "household" && scope.members.length > 0;
       const months = await Promise.all(ids.map((id) => loadAvailableMonths(id, currency)));
       const withData = [...new Set(months.flat())].sort().reverse();
-      // Open on the latest month WITH data, but always list the current month too
-      // (early in a month nothing has posted yet, and a missing month looks broken).
-      const month = req.query.month ?? withData[0] ?? monthOf(today);
+      // Always open on the current month (Anil, 2026-12-02), even before anything has
+      // posted: pending charges show there. The picker lists it too.
+      const month = req.query.month ?? monthOf(today);
       const availableMonths = withData.length && !withData.includes(monthOf(today)) ? [monthOf(today), ...withData] : withData;
       const nameOf = new Map(scope.members.map((m) => [m.userId, m.displayName.split(/\s+/)[0] || m.displayName]));
       const [txnLists, accountLists, recent, itemizedLists, counts] = await Promise.all([
