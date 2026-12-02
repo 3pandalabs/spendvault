@@ -4,7 +4,7 @@ import { ArrowLeft, NotebookPen, ReceiptText, RotateCcw, ScanLine, SplitSquareHo
 import Link from "@/components/Link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { Eyebrow, ReceiptPill } from "@/components/app-ui";
+import { Eyebrow, PendingPill, ReceiptPill } from "@/components/app-ui";
 import { CategoryChip } from "@/components/bits";
 import { EmptyState, ErrorText, LoadError, Loading, Panel, PanelTitle, Spinner } from "@/components/common";
 import { RefundBox, SplitEditor, TagEditor } from "@/components/tools";
@@ -39,7 +39,7 @@ function View({ t, onChange }: { t: TransactionDetail; onChange: (t: Transaction
   const r = t.receipt;
   const credit = t.direction === "credit";
   const manual = t.sourceKind === "manual";
-  const source = t.sourceKind === "alert" ? "purchase alert" : t.sourceKind === "csv" ? "CSV export" : "statement";
+  const source = t.sourceKind === "alert" ? "purchase alert" : t.sourceKind === "csv" ? "CSV export" : t.sourceKind === "bank" ? "linked bank" : "statement";
   return (
     <>
       <div className="mb-3">
@@ -55,12 +55,13 @@ function View({ t, onChange }: { t: TransactionDetail; onChange: (t: Transaction
             <h1 className="spa-display flex flex-wrap items-center gap-2 text-2xl font-bold sm:text-3xl">
               <span className="min-w-0 break-words">{t.merchant}</span>
               {r ? <ReceiptPill /> : null}
+              {t.pending ? <PendingPill /> : null}
             </h1>
             <div className="mt-2">
               <CategoryChip category={t.category} />
             </div>
           </div>
-          <p className={cn("spa-display text-3xl font-extrabold tabular sm:text-4xl", credit && "text-down")}>
+          <p className={cn("spa-display text-3xl font-extrabold tabular sm:text-4xl", t.pending ? "text-fg-muted" : credit && "text-down")}>
             {credit ? "+" : ""}
             {moneyExact(t.amount, t.currency)}
           </p>
@@ -70,6 +71,11 @@ function View({ t, onChange }: { t: TransactionDetail; onChange: (t: Transaction
           {manual ? "Added by hand" : `From a ${source}`}
           {t.categoryLocked ? " · category set by you" : ""}
         </p>
+        {t.pending ? (
+          <p className="mt-1 text-xs text-fg-muted">
+            Pending at your bank: not counted in your totals until it posts. The amount and date may still change; your category, tags and note carry over.
+          </p>
+        ) : null}
         {manual ? (
           <div className="mt-4 border-t border-white/10 pt-4">
             <ManualControls t={t} onChange={(n) => onChange({ ...t, ...n })} onDeleted={() => router.replace("/transactions")} />
@@ -101,7 +107,7 @@ function View({ t, onChange }: { t: TransactionDetail; onChange: (t: Transaction
           </PanelTitle>
           <NoteEditor key={t.note ?? ""} t={t} onChange={onChange} />
         </Panel>
-        {!credit ? (
+        {!credit && !t.pending ? (
           <Panel>
             <PanelTitle>
               <span className="inline-flex items-center gap-2">

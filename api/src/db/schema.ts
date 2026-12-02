@@ -225,6 +225,9 @@ export const transactions = pgTable(
     scheduleCLine: text("schedule_c_line"),
     // 0008: the provider's transaction id for source_kind = 'bank' rows (unique per user when set).
     providerTxnId: text("provider_txn_id"),
+    // 0012: a bank row the bank still shows as pending. Listed, but left out of every
+    // spend view until it posts (the same row is then updated in place, pending = false).
+    pending: boolean("pending").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [

@@ -321,7 +321,8 @@ export function createTellerProvider(cfg: TellerConfig): BankProvider {
           if (!Array.isArray(page)) throw new BankProviderError("other", 200, "unexpected_shape");
           for (const raw of page) {
             const t = parseTellerTransaction(raw);
-            if (t && !t.pending && t.postedOn >= start && t.postedOn <= today) out.push(t);
+            // 0012: pending rows too (flagged). A pending row missing later (posted under a new id) falls out of the complete window.
+            if (t && t.postedOn >= start && t.postedOn <= today) out.push(t);
           }
           pages++;
           if (page.length < PAGE_SIZE) {

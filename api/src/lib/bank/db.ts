@@ -13,7 +13,7 @@ import { recomputeAlertsForUser } from "../insights/sweep.js";
 import { rematchReceiptsForUser } from "../receipts/db.js";
 import { categorizeAll, matchCandidates } from "../ingest/process.js";
 import { errKind, ingestLog } from "../ingest/log.js";
-import { BANK_KIND, bankFingerprint, inheritEdits, pickBankSupersedes } from "./dedupe.js";
+import { BANK_KIND, bankFingerprint, inheritEdits, pickBankSupersedes, type UserEdits } from "./dedupe.js";
 import { connectionView } from "./gate.js";
 import type { LinkSession, StripeFcProvider } from "./stripeFc.js";
 import { BankProviderError, type BankAccount, type BankProvider, type Enrollment } from "./types.js";
@@ -189,12 +189,13 @@ export async function deleteConnection(userId: string, conn: ConnRow, source: Pr
 
 // ---------------------------------------------------------------- sync
 
-export type SyncOutcome = { status: "ok" | "skipped" | "reauth" | "error"; added: number; superseded: number; removed: number };
+/** added = new rows (pending ones included); posted = pending rows that posted this sync (0012). */
+export type SyncOutcome = { status: "ok" | "skipped" | "reauth" | "error"; added: number; posted: number; superseded: number; removed: number };
 
 const todayUtc = () => new Date().toISOString().slice(0, 10);
 
 export async function syncConnection(connectionId: string, source: ProviderSource): Promise<SyncOutcome> {
-  const none: SyncOutcome = { status: "skipped", added: 0, superseded: 0, removed: 0 };
+  const none: SyncOutcome = { status: "skipped", added: 0, posted: 0, superseded: 0, removed: 0 };
   const [conn] = await db.select().from(bankConnections).where(eq(bankConnections.id, connectionId)).limit(1);
   const provider = conn ? resolve(source, conn.provider) : null;
   if (!conn || !conn.accessTokenEnc || conn.status === "revoked" || !provider) return none;
@@ -230,6 +231,7 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
     : [];
 
   let added = 0;
+  let posted = 0;
   let superseded = 0;
   let removed = 0;
   await db.transaction(async (tx) => {
@@ -238,6 +240,7 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
       const a = byProvider.get(t.accountId)!;
       const merchant = (t.merchant || cats[i].merchant).slice(0, 80) || "Unknown";
       const amount = toDbAmount(t.amount);
+      const fingerprint = bankFingerprint(provider.name, t.id);
       const [ins] = await tx
         .insert(transactions)
         .values({
@@ -252,13 +255,40 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
           direction: t.direction,
           currency: a.currency,
           sourceKind: BANK_KIND,
-          fingerprint: bankFingerprint(provider.name, t.id),
+          fingerprint,
           providerTxnId: `${provider.name}:${t.id}`,
+          pending: t.pending,
         })
         .onConflictDoNothing({ target: [transactions.userId, transactions.fingerprint] })
         .returning({ id: transactions.id, category: transactions.category });
-      if (!ins) continue;
-      added++;
+      let rowId: string;
+      let mine: UserEdits;
+      if (ins) {
+        added++;
+        // 0012: a pending row is only listed; it never supersedes anything until it posts.
+        if (t.pending) continue;
+        rowId = ins.id;
+        mine = { category: ins.category, categoryLocked: false, tags: [], note: null, bizUse: null, bizPct: null, scheduleCLine: null };
+      } else {
+        // Seen before. Only a row that is still pending changes: the bank may have moved
+        // its amount/date/description, or posted it (same row, user edits kept).
+        const [cur] = await tx
+          .select({ id: transactions.id, pending: transactions.pending, category: transactions.category, categoryLocked: transactions.categoryLocked, tags: transactions.tags, note: transactions.note, bizUse: transactions.bizUse, bizPct: transactions.bizPct, scheduleCLine: transactions.scheduleCLine })
+          .from(transactions)
+          .where(and(eq(transactions.userId, userId), eq(transactions.fingerprint, fingerprint)))
+          .limit(1);
+        if (!cur?.pending) continue;
+        const category = cur.categoryLocked ? cur.category : cats[i].category;
+        await tx
+          .update(transactions)
+          .set({ postedOn: t.postedOn, descriptionRaw: t.description, merchant, amount, direction: t.direction, category, pending: t.pending })
+          .where(and(eq(transactions.id, cur.id), eq(transactions.userId, userId), eq(transactions.pending, true)));
+        if (t.pending) continue;
+        posted++;
+        rowId = cur.id;
+        const { id: _id, pending: _p, ...edits } = cur;
+        mine = { ...edits, category, tags: edits.tags ?? [] };
+      }
       // The bank row wins: supersede the matching live alert / statement / CSV row (never manual).
       const side = { amount, direction: t.direction, postedOn: t.postedOn, description: t.description, merchant };
       const cands = await matchCandidates(tx, userId, BANK_COVERED_KINDS, side, a.id, a.institution, a.last4, null, true);
@@ -268,11 +298,11 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
         .select({ category: transactions.category, categoryLocked: transactions.categoryLocked, tags: transactions.tags, note: transactions.note, bizUse: transactions.bizUse, bizPct: transactions.bizPct, scheduleCLine: transactions.scheduleCLine })
         .from(transactions)
         .where(and(eq(transactions.userId, userId), inArray(transactions.id, hits)));
-      const merged = inheritEdits({ category: ins.category, categoryLocked: false, tags: [], note: null, bizUse: null, bizPct: null, scheduleCLine: null }, old);
-      await tx.update(transactions).set(merged).where(and(eq(transactions.id, ins.id), eq(transactions.userId, userId)));
+      const merged = inheritEdits(mine, old);
+      await tx.update(transactions).set(merged).where(and(eq(transactions.id, rowId), eq(transactions.userId, userId)));
       const upd = await tx
         .update(transactions)
-        .set({ supersededBy: ins.id })
+        .set({ supersededBy: rowId })
         .where(and(eq(transactions.userId, userId), inArray(transactions.id, hits), isNull(transactions.supersededBy), sql`${transactions.sourceKind} <> 'manual'`))
         .returning({ id: transactions.id });
       superseded += upd.length;
@@ -312,8 +342,8 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
     await tx.update(bankConnections).set({ cursor: res.nextCursor, lastSyncedAt: new Date(), status: "active", error: null }).where(eq(bankConnections.id, conn.id));
   });
 
-  ingestLog.info({ userId, connectionId: conn.id, added, superseded, removed }, "bank sync done");
-  if (added || removed) {
+  ingestLog.info({ userId, connectionId: conn.id, added, posted, superseded, removed }, "bank sync done");
+  if (added || posted || removed) {
     try {
       await recomputeAlertsForUser(userId);
       await rematchReceiptsForUser(userId);
@@ -321,7 +351,7 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
       ingestLog.warn({ userId, err: errKind(err) }, "post-sync recompute failed");
     }
   }
-  return { status: "ok", added, superseded, removed };
+  return { status: "ok", added, posted, superseded, removed };
 }
 
 /** Deletes bank rows and revives whatever they had superseded. */

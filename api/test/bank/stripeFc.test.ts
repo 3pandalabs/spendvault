@@ -116,7 +116,8 @@ describe("FC provider (fake Stripe API)", () => {
     expect(first.transactions).toEqual([]);
     expect(f.calls.filter((c) => c.url.endsWith("/subscribe")).map((c) => new URLSearchParams(c.body).get("features[]"))).toEqual(["transactions", "transactions"]);
     const second = await p.syncTransactions(token, first.nextCursor, "2026-11-28");
-    expect(second.transactions.map((t) => t.id)).toEqual(["fctxn_Fake101", "fctxn_Fake102", "fctxn_Fake103"]); // pending skipped
+    // 0012: the pending ride comes through flagged.
+    expect(second.transactions.map((t) => [t.id, t.pending])).toEqual([["fctxn_Fake101", false], ["fctxn_Fake102", false], ["fctxn_Fake103", false], ["fctxn_Fake104", true]]);
     expect(second.completeWindow).toBeNull();
     expect(JSON.parse(second.nextCursor)).toEqual({ [CARD.id]: "fctxnref_Fake001", [CHECKING.id]: "fctxnref_Fake001" });
     // Same refresh → nothing listed again.

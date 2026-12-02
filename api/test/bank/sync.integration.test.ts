@@ -96,12 +96,14 @@ describe("bank sync (PGlite)", () => {
     expect(await listConnections(otherId)).toEqual([]);
   });
 
-  it("sync inserts posted bank rows, supersedes the statement line, never the manual row", async () => {
+  it("sync inserts bank rows (pending flagged), supersedes the statement line, never the manual row", async () => {
     const out = await syncConnection(connId, provider);
-    expect(out).toMatchObject({ status: "ok", added: 3, superseded: 1 });
+    expect(out).toMatchObject({ status: "ok", added: 4, superseded: 1 });
     const rows = await db.select().from(transactions).where(eq(transactions.userId, userId));
     const bank = rows.filter((r) => r.sourceKind === "bank");
-    expect(bank.map((r) => r.providerTxnId).sort()).toEqual(["teller:txn_fake101", "teller:txn_fake102", "teller:txn_fake103"]);
+    expect(bank.map((r) => r.providerTxnId).sort()).toEqual(["teller:txn_fake101", "teller:txn_fake102", "teller:txn_fake103", "teller:txn_fake104"]);
+    // 0012: the pending Uber ride is stored, flagged, and supersedes nothing.
+    expect(bank.filter((r) => r.pending).map((r) => r.providerTxnId)).toEqual(["teller:txn_fake104"]);
     const coffee = bank.find((r) => r.providerTxnId === "teller:txn_fake101")!;
     expect(rows.find((r) => r.id === stmtId)!.supersededBy).toBe(coffee.id);
     // The user's locked category and tag moved to the bank row.
@@ -115,7 +117,7 @@ describe("bank sync (PGlite)", () => {
     const out = await syncConnection(connId, provider);
     expect(out).toMatchObject({ status: "ok", added: 0, removed: 0 });
     const bank = await db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.sourceKind, "bank")));
-    expect(bank).toHaveLength(3);
+    expect(bank).toHaveLength(4);
   });
 
   it("disconnect revokes at Teller and deletes the token; transactions stay", async () => {
@@ -125,6 +127,6 @@ describe("bank sync (PGlite)", () => {
     expect(calls.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual(["DELETE /accounts"]);
     expect(await db.select().from(bankConnections).where(eq(bankConnections.id, connId))).toEqual([]);
     const bank = await db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.sourceKind, "bank")));
-    expect(bank).toHaveLength(3);
+    expect(bank).toHaveLength(4);
   });
 });

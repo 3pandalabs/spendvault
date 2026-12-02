@@ -10,10 +10,10 @@ import { notFound } from "../lib/errors.js";
 import { computeDashboard } from "../lib/insights/dashboard.js";
 import { scopeUserIds } from "../lib/household/db.js";
 import { budgetLines } from "../lib/insights/budgets.js";
-import { alertView, loadAccountLabels, loadAvailableMonths, loadBudgets, loadCheckingBalances, loadNetWorthInputs, loadTxns } from "../lib/insights/load.js";
+import { alertView, loadAccountLabels, loadAvailableMonths, loadBudgets, loadCheckingBalances, loadNetWorthInputs, loadPendingTxns, loadTxns } from "../lib/insights/load.js";
 import { computeNetWorth } from "../lib/insights/networth.js";
 import { detectRecurring } from "../lib/insights/recurring.js";
-import { computeSafeToSpend } from "../lib/insights/safeToSpend.js";
+import { computeSafeToSpend, pendingSpend } from "../lib/insights/safeToSpend.js";
 import { toNum } from "../lib/money.js";
 import { computeSavings } from "../lib/insights/savings.js";
 import { loadItemizedTxns, receiptCounts, receiptSplits } from "../lib/receipts/db.js";
@@ -99,16 +99,21 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       let budgetSummary = null;
       let netWorth = null;
       let upcomingDues: Awaited<ReturnType<typeof loadCardDues>> = [];
+      let pending: { count: number; amount: number } | null = null;
       if (!household) {
         upcomingDues = (await loadCardDues(userId, today)).filter((d) => ["overdue", "due_soon", "upcoming"].includes(d.status) && (d.daysUntilDue ?? 99) <= 14);
-        const [budgetRows, nw, recentTxns] = await Promise.all([
+        const thisMonth = monthOf(today);
+        const [budgetRows, nw, recentTxns, pendingRows] = await Promise.all([
           loadBudgets(userId),
           loadNetWorthInputs(userId),
-          month === monthOf(today) ? loadTxns(userId, currency, addDays(today, -400)) : Promise.resolve(null),
+          month === thisMonth ? loadTxns(userId, currency, addDays(today, -400)) : Promise.resolve(null),
+          // 0012: pending bank rows, never in the totals above; the current month only.
+          loadPendingTxns(userId, currency, monthStart(thisMonth), monthEnd(thisMonth)),
         ]);
+        pending = pendingSpend(pendingRows, currency, thisMonth);
         if (recentTxns) {
           const categoryBudgetTotal = budgetRows.reduce((s, b) => s + b.amount, 0);
-          safeToSpend = computeSafeToSpend({ txns: recentTxns, currency, today, recurring: detectRecurring(recentTxns, currency, today), monthlyBudget, categoryBudgetTotal });
+          safeToSpend = computeSafeToSpend({ txns: recentTxns, currency, today, recurring: detectRecurring(recentTxns, currency, today), monthlyBudget, categoryBudgetTotal, pending: pendingRows });
         }
         if (budgetRows.length) {
           // Rollover needs earlier months: the 400-day window covers MAX_ROLLOVER_MONTHS.
@@ -128,6 +133,7 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
         budgets: budgetSummary,
         netWorth,
         upcomingDues,
+        pending,
       };
     },
   );

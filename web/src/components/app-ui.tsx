@@ -2,7 +2,7 @@
 
 // Small building blocks shared by the signed-in pages (styles in app/(app)/app.css).
 
-import { Info, ReceiptText } from "lucide-react";
+import { Clock, Info, ReceiptText } from "lucide-react";
 import { useId, useState } from "react";
 import Link from "@/components/Link";
 import { usePathname } from "next/navigation";
@@ -50,6 +50,21 @@ export function ReceiptPill({ className }: { className?: string }) {
       title="A receipt is matched to this charge: open it to see what was bought"
     >
       <ReceiptText className="size-3" aria-hidden /> Receipt
+    </span>
+  );
+}
+
+/** "Pending" pill on a linked-bank charge that hasn't posted yet (not counted in any total). */
+export function PendingPill({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-400/30 bg-zinc-400/10 px-1.5 py-px text-[10px] font-medium tracking-wide text-zinc-300 uppercase",
+        className,
+      )}
+      title="Still pending at your bank: not counted in your totals until it posts"
+    >
+      <Clock className="size-3" aria-hidden /> Pending
     </span>
   );
 }

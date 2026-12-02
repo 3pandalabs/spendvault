@@ -167,7 +167,7 @@ async function visibleReceipt(v: Viewer, receiptId: string): Promise<boolean> {
       SELECT 1 FROM receipts rc
       JOIN transactions t ON t.id = rc.transaction_id AND t.user_id = rc.user_id
       LEFT JOIN business_rules br ON br.user_id = t.user_id AND br.merchant = lower(trim(t.merchant))
-      WHERE rc.id = ${receiptId} AND rc.user_id = ${owner} AND t.superseded_by IS NULL
+      WHERE rc.id = ${receiptId} AND rc.user_id = ${owner} AND t.superseded_by IS NULL AND t.pending = false
         AND COALESCE(t.biz_use, br.biz_use) IN ('business','split')) AS ok`);
   return Boolean(r.rows[0]?.ok);
 }
@@ -254,7 +254,7 @@ export async function businessRoutes(fastify: FastifyInstance) {
         ? await db.execute<{ n: number }>(sql`
             SELECT count(*)::int AS n FROM transactions t
             LEFT JOIN business_rules r ON r.user_id = t.user_id AND r.merchant = lower(trim(t.merchant))
-            WHERE t.user_id = ${profile.id} AND t.superseded_by IS NULL AND t.direction = 'debit'
+            WHERE t.user_id = ${profile.id} AND t.superseded_by IS NULL AND t.pending = false AND t.direction = 'debit'
               AND t.posted_on BETWEEN ${`${year}-01-01`}::date AND ${`${year}-12-31`}::date
               AND COALESCE(t.biz_use, r.biz_use) IS NULL
               AND t.category NOT IN ('card_payment','income','transfers','investments')`)
@@ -406,7 +406,7 @@ export async function businessRoutes(fastify: FastifyInstance) {
         .onConflictDoUpdate({ target: [businessRules.userId, businessRules.merchant], set: values })
         .returning();
       const matched = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM transactions
-        WHERE user_id = ${userId} AND superseded_by IS NULL AND biz_use IS NULL AND lower(trim(merchant)) = ${r.merchant}`);
+        WHERE user_id = ${userId} AND superseded_by IS NULL AND pending = false AND biz_use IS NULL AND lower(trim(merchant)) = ${r.merchant}`);
       return reply.code(201).send({ rule: ruleView(r), matched: matched.rows[0]?.n ?? 0 });
     },
   );

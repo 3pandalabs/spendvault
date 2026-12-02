@@ -40,6 +40,7 @@ export function transactionView(t: TxnRow, receiptId: string | null = null, hasS
     currency: t.currency,
     sourceKind: t.sourceKind,
     categoryLocked: t.categoryLocked,
+    pending: t.pending,
     receiptId,
     tags: t.tags ?? [],
     note: t.note ?? null,
@@ -454,6 +455,8 @@ export async function transactionRoutes(fastify: FastifyInstance) {
       const [t] = await db.select().from(transactions).where(and(eq(transactions.id, req.params.id), eq(transactions.userId, userId))).limit(1);
       if (!t) throw notFound();
       if (t.direction !== "debit") throw invalid("split_debits_only");
+      // 0012: a pending bank row's amount can still change when it posts.
+      if (t.pending) throw conflict("pending");
       let parts: Array<{ category: string; amount: number }> = [];
       if (req.body.parts.length) {
         try {

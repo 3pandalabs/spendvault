@@ -4,7 +4,7 @@ import { Briefcase, ListOrdered, Lock, NotebookPen, Search, SplitSquareHorizonta
 import Link from "@/components/Link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { ReceiptPill } from "@/components/app-ui";
+import { PendingPill, ReceiptPill } from "@/components/app-ui";
 import { CashPill, CashSpendForm } from "@/components/cash";
 import { Banknote } from "lucide-react";
 import { CategoryChip } from "@/components/bits";
@@ -481,6 +481,7 @@ function TxnRow({
               </Link>
             ) : null}
             {t.sourceKind === "manual" ? <CashPill /> : null}
+            {t.pending ? <PendingPill /> : null}
             {canMark ? <BizPill use={t.bizUse} pct={t.bizPct} byRule={t.bizByRule} /> : null}
             {t.hasSplit ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-violet-400/30 bg-violet-400/10 px-1.5 py-px text-[10px] font-medium tracking-wide text-violet-200 uppercase" title="Split across categories">
@@ -538,8 +539,9 @@ function TxnRow({
         <span
           className={cn(
             "order-2 text-right text-sm font-medium tabular md:order-none",
-            credit ? "text-down" : "text-fg",
+            t.pending ? "text-fg-muted" : credit ? "text-down" : "text-fg",
           )}
+          title={t.pending ? "Pending: not counted until it posts" : undefined}
         >
           {credit ? "+" : ""}
           {moneyExact(t.amount, t.currency)}
