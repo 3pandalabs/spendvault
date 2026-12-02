@@ -205,11 +205,12 @@ export type Side = { amount: string; direction: string; postedOn: string; descri
 /** Rows of `kinds` that could be the same purchase as `t` (amount, direction, ±ALERT_MATCH_DAYS, compatible account). */
 // `uncoveredFor`: only rows that don't already cover a row of that source kind
 // (one statement line covers one alert; a bank row covers at most one alert AND one statement line).
+// 0012: a PENDING bank row is never a candidate: it neither covers nor gets covered until it posts.
 export async function matchCandidates(tx: DbOrTx, userId: string, kinds: readonly string[], t: Side, accountId: string | null, institution: string, last4: string, uncoveredFor: string | null, lock: boolean) {
   const res = await tx.execute<{ id: string; posted_on: string; description_raw: string; merchant: string; last4: string | null; source_kind: string }>(sql`
     SELECT x.id, x.posted_on::text AS posted_on, x.description_raw, x.merchant, a.last4, x.source_kind
     FROM transactions x LEFT JOIN accounts a ON a.id = x.account_id
-    WHERE x.user_id = ${userId} AND x.source_kind IN (${kindList(kinds)}) AND x.superseded_by IS NULL
+    WHERE x.user_id = ${userId} AND x.source_kind IN (${kindList(kinds)}) AND x.superseded_by IS NULL AND x.pending = false
       AND x.amount = ${t.amount}::numeric AND x.direction = ${t.direction}
       AND x.posted_on BETWEEN ${t.postedOn}::date - ${ALERT_MATCH_DAYS}::int AND ${t.postedOn}::date + ${ALERT_MATCH_DAYS}::int
       AND ${ACCOUNT_MATCH("x", accountId, institution, last4)}

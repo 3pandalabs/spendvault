@@ -236,7 +236,8 @@ export async function meRoutes(fastify: FastifyInstance) {
     };
   });
 
-  // CSV exports (spreadsheet-friendly; the JSON export above has everything).
+  // CSV exports (spreadsheet-friendly; the JSON export above has everything, pending bank rows
+  // included with `pending: true`; the CSVs carry posted rows only, 0012).
   app.get("/me/export/transactions.csv", { preHandler: requireAuth }, async (req, reply) => {
     if (!exportLimiter(req.userId!)) return reply.code(429).send({ error: "rate_limited" });
     const userId = req.userId!;
@@ -244,7 +245,7 @@ export async function meRoutes(fastify: FastifyInstance) {
       db
         .select()
         .from(transactions)
-        .where(and(eq(transactions.userId, userId), isNull(transactions.supersededBy)))
+        .where(and(eq(transactions.userId, userId), isNull(transactions.supersededBy), eq(transactions.pending, false)))
         .orderBy(desc(transactions.postedOn), desc(transactions.id)),
       db.select().from(accounts).where(eq(accounts.userId, userId)),
       db.select({ id: receipts.id, txn: receipts.transactionId }).from(receipts).where(eq(receipts.userId, userId)),
@@ -300,7 +301,7 @@ export async function meRoutes(fastify: FastifyInstance) {
         db
           .select()
           .from(transactions)
-          .where(and(eq(transactions.userId, userId), isNull(transactions.supersededBy), sql`${transactions.postedOn} BETWEEN ${from}::date AND ${to}::date`, sql`${transactions.tags} && ${tagArr}`))
+          .where(and(eq(transactions.userId, userId), isNull(transactions.supersededBy), eq(transactions.pending, false), sql`${transactions.postedOn} BETWEEN ${from}::date AND ${to}::date`, sql`${transactions.tags} && ${tagArr}`))
           .orderBy(transactions.postedOn),
         db
           .select({ i: receiptItems, r: receipts })

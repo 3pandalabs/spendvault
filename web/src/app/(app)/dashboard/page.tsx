@@ -4,7 +4,7 @@ import { ArrowRight, Bell, Camera, Gauge, Inbox, Landmark, Mail, ReceiptText, Re
 import Link from "@/components/Link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { delay, Eyebrow, InfoTip, ProgressBar, ReceiptPill } from "@/components/app-ui";
+import { delay, Eyebrow, InfoTip, PendingPill, ProgressBar, ReceiptPill } from "@/components/app-ui";
 import { AlertIcon } from "@/components/bits";
 import { BarChart, Delta, HBarList, ShareStrip } from "@/components/charts";
 import { EmptyState, LoadError, PageHeader, Panel, PanelTitle, Skeleton, selectClass } from "@/components/common";
@@ -171,9 +171,13 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
   const itemized = d.receipts?.itemized;
   const coverage = itemized && t.spend > 0 ? Math.min(1, itemized.amount / t.spend) : 0;
 
+  // Pending bank charges (current month only; the API sends them for this month whatever month is shown).
+  const [thisMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const pending = d.month === thisMonth ? d.pending : null;
+
   const monthTxns = txns.data?.items ?? [];
   const minMissing = MISSING_RECEIPT_MIN[cur] ?? 20;
-  const missing = monthTxns.filter((x) => x.direction === "debit" && !x.receiptId && RECEIPT_WORTHY.has(x.category) && x.amount >= minMissing);
+  const missing = monthTxns.filter((x) => !x.pending && x.direction === "debit" && !x.receiptId && RECEIPT_WORTHY.has(x.category) && x.amount >= minMissing);
 
   return (
     <div className="space-y-4">
@@ -193,6 +197,11 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
                 </>
               ) : null}
             </p>
+            {pending && pending.count > 0 ? (
+              <p className="mt-1 text-sm text-fg-muted">
+                Pending: <span className="tabular">{money(pending.amount, cur)}</span> ({fmtCount(pending.count)} charge{pending.count === 1 ? "" : "s"}, not counted until they post)
+              </p>
+            ) : null}
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
               <Delta value={t.spend} base={t.previousMonthSpend} suffix={t.previousMonthSpend ? `vs ${money(t.previousMonthSpend, cur)} last month` : "for last month"} />
               <Delta value={t.spend} base={t.avg3MonthSpend} suffix={t.avg3MonthSpend ? `vs ${money(t.avg3MonthSpend, cur)} 3-month avg` : "for a 3-month average"} />
@@ -386,7 +395,8 @@ function PlanningRow({ d }: { d: Dashboard }) {
             {s ? (
               <>
                 {s.basis === "budget" ? "Your monthly budget" : s.basis === "category_budgets" ? "Your category budgets added up" : "Your average monthly income (last 3 months)"} (
-                {money(s.base, cur)}) minus what you&apos;ve spent this month ({money(s.spent, cur)}) minus subscriptions and bills still expected this
+                {money(s.base, cur)}) minus what you&apos;ve spent this month ({money(s.spent, cur)})
+                {s.pending ? <> minus pending card charges that haven&apos;t posted yet ({money(s.pending, cur)})</> : null} minus subscriptions and bills still expected this
                 month ({money(s.upcoming, cur)}). Card payments and transfers never count as spending.
               </>
             ) : (
@@ -401,6 +411,7 @@ function PlanningRow({ d }: { d: Dashboard }) {
               {s.amount < 0
                 ? `Over by ${money(-s.amount, cur)} this month`
                 : `${money(s.perDay, cur)} a day for the next ${s.daysLeft} day${s.daysLeft === 1 ? "" : "s"}`}
+              {s.pending ? ` · ${money(s.pending, cur)} pending` : ""}
               {s.upcomingItems.length ? ` · ${money(s.upcoming, cur)} still to come` : ""}
             </p>
           </>
@@ -635,12 +646,13 @@ function RecentTransactions({
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-sm font-medium">{x.merchant}</span>
                     {x.receiptId ? <ReceiptPill /> : null}
+                    {x.pending ? <PendingPill /> : null}
                   </span>
                   <span className="block truncate text-xs text-fg-muted">
                     {fmtDay(x.postedOn)} · {categoryLabel(x.category)}
                   </span>
                 </span>
-                <span className={cn("shrink-0 text-sm font-medium tabular", x.direction === "credit" && "text-down")}>
+                <span className={cn("shrink-0 text-sm font-medium tabular", x.pending ? "text-fg-muted" : x.direction === "credit" && "text-down")}>
                   {x.direction === "credit" ? "+" : ""}
                   {moneyExact(x.amount, x.currency)}
                 </span>

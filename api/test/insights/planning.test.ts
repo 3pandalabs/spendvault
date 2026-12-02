@@ -3,7 +3,7 @@ import { budgetAlerts, budgetLines, niceCeil, statusOf, suggestBudgets } from ".
 import { classifyFee } from "../../src/lib/insights/fees.js";
 import { computeNetWorth } from "../../src/lib/insights/networth.js";
 import { detectRecurring, expectedChargesBetween, nextChargeAfter } from "../../src/lib/insights/recurring.js";
-import { computeSafeToSpend, trailingIncome } from "../../src/lib/insights/safeToSpend.js";
+import { computeSafeToSpend, pendingSpend, trailingIncome } from "../../src/lib/insights/safeToSpend.js";
 import { detectSpikes } from "../../src/lib/insights/spikes.js";
 import { computeSubscriptions, newSubscriptionAlerts } from "../../src/lib/insights/subscriptions.js";
 import { addDays } from "../../src/lib/insights/util.js";
@@ -235,6 +235,25 @@ describe("safe to spend", () => {
     const s = computeSafeToSpend({ txns: thin, currency: USD, today, recurring: [], monthlyBudget: 20 })!;
     expect(s.amount).toBe(-30);
     expect(s.perDay).toBe(0);
+  });
+
+  it("0012: subtracts this month's pending spend debits (not credits, card payments, other months or currencies)", () => {
+    const recurring = detectRecurring(base, USD, today);
+    const pending = [
+      u({ postedOn: "2026-11-19", amount: 45, merchant: "Uber", category: "transport" }),
+      u({ postedOn: "2026-11-20", amount: 12.5, merchant: "Cafe", category: "dining" }),
+      u({ postedOn: "2026-11-20", amount: 30, merchant: "Refund", category: "shopping", direction: "credit" }),
+      u({ postedOn: "2026-11-20", amount: 500, merchant: "Card payment", category: "card_payment" }),
+      u({ postedOn: "2026-10-31", amount: 99, merchant: "Last month", category: "shopping" }),
+      { ...u({ postedOn: "2026-11-20", amount: 70, merchant: "Abroad", category: "shopping" }), currency: "EUR" },
+    ];
+    expect(pendingSpend(pending, USD, "2026-11")).toEqual({ count: 2, amount: 57.5 });
+    const without = computeSafeToSpend({ txns: base, currency: USD, today, recurring, monthlyBudget: 3000 })!;
+    const s = computeSafeToSpend({ txns: base, currency: USD, today, recurring, monthlyBudget: 3000, pending })!;
+    expect(without.pending).toBe(0);
+    expect(s.pending).toBe(57.5);
+    expect(s.spent).toBe(without.spent); // pending never counts as spent
+    expect(s.amount).toBe(round(without.amount - 57.5));
   });
 });
 

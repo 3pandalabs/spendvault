@@ -410,7 +410,8 @@ export function createStripeFcProvider(cfg: StripeFcConfig): StripeFcProvider {
             const t = parseFcTransaction(raw);
             if (!t || t.accountId !== a.id) continue;
             if (t.void) removedIds.push(t.id);
-            else if (!t.pending) {
+            else {
+              // 0012: pending rows too (flagged); the same id comes back posted or void.
               const { void: _v, ...txn } = t;
               out.push(txn);
             }

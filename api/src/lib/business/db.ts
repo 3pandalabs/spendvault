@@ -166,7 +166,7 @@ export async function loadBizRows(viewer: Viewer, q: BizQuery): Promise<BizRow[]
               FROM transaction_splits s WHERE s.transaction_id = t.id AND s.user_id = t.user_id) AS parts
     FROM transactions t
     LEFT JOIN business_rules r ON r.user_id = t.user_id AND r.merchant = lower(trim(t.merchant))
-    WHERE t.user_id = ${userId} AND t.superseded_by IS NULL
+    WHERE t.user_id = ${userId} AND t.superseded_by IS NULL AND t.pending = false
       AND t.posted_on BETWEEN ${q.from}::date AND ${q.to}::date
       ${useCond}
       ${q.currency ? sql`AND t.currency = ${q.currency}` : sql``}

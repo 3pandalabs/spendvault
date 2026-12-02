@@ -176,9 +176,10 @@ export default function PrivacyPage() {
           (Stripe, Inc., USA) or <strong>Teller</strong> (Teller, Inc., USA). Which one you see depends on your bank and on what we have
           switched on. It&apos;s optional and off unless you turn it on. You sign in with your bank in the provider&apos;s window, so your bank
           password goes to the provider and your bank, never to us. Through the provider we receive your account names, type, currency and
-          last 4 digits, your balances (Stripe), and your posted transactions (date, amount, description and any merchant or category the
+          last 4 digits, your balances (Stripe), and your transactions (date, amount, description and any merchant or category the
           provider attaches). We store them like statement transactions, and when the same purchase also arrives from a statement or alert
-          email we keep one copy. It&apos;s read-only: we ask only for transactions and balances, never for payment or account-owner details,
+          email we keep one copy. Pending transactions from a linked bank are stored and shown, marked pending, until they post (then the same
+          entry is updated) or are cancelled (then it&apos;s deleted); they don&apos;t count in your totals until they post. It&apos;s read-only: we ask only for transactions and balances, never for payment or account-owner details,
           and we can&apos;t move money.
         </p>
         <UL>

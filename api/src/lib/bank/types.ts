@@ -57,7 +57,7 @@ export type BankTxn = {
 };
 
 export type SyncResult = {
-  /** Posted transactions in the window (pending ones are left out until they post). */
+  /** Transactions in the window, posted and pending (0012: `pending` flagged; db.ts stores them and updates the same row when it posts). */
   transactions: BankTxn[];
   /** Provider ids explicitly removed (Plaid `removed`); empty for Teller. */
   removedIds: string[];

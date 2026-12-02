@@ -91,6 +91,7 @@ async function loadCandidates(userId: string, receiptId: string, mr: MatchReceip
       and(
         eq(transactions.userId, userId),
         isNull(transactions.supersededBy),
+        eq(transactions.pending, false),
         eq(transactions.direction, "debit"),
         gte(transactions.postedOn, sql`${w.from}::date - ${pad}::int`),
         lte(transactions.postedOn, sql`${w.to}::date + ${pad}::int`),
@@ -201,6 +202,7 @@ export async function loadItemizedTxns(userId: string, from: string, to: string)
         eq(receipts.itemsReconciled, true),
         eq(transactions.categoryLocked, false),
         isNull(transactions.supersededBy),
+        eq(transactions.pending, false),
         gte(transactions.postedOn, from),
         lte(transactions.postedOn, to),
       ),

@@ -9,8 +9,21 @@ import { num, toNum } from "../money.js";
 import type { Txn } from "./util.js";
 import type { BudgetInput, Rollover } from "./budgets.js";
 
-/** Non-superseded transactions of one currency, optionally bounded by date. */
+/**
+ * Non-superseded, POSTED transactions of one currency, optionally bounded by date:
+ * the input of every spend view. Pending bank rows (0012) are left out until they
+ * post; `loadPendingTxns` reads those for the Overview "Pending" line.
+ */
 export async function loadTxns(userId: string, currency: string, from?: string, to?: string): Promise<Txn[]> {
+  return selectTxns(userId, currency, false, from, to);
+}
+
+/** Pending bank rows (0012) of one currency, optionally bounded by date. Never counted as spend. */
+export async function loadPendingTxns(userId: string, currency: string, from?: string, to?: string): Promise<Txn[]> {
+  return selectTxns(userId, currency, true, from, to);
+}
+
+async function selectTxns(userId: string, currency: string, pending: boolean, from?: string, to?: string): Promise<Txn[]> {
   const rows = await db
     .select({
       id: transactions.id,
@@ -29,6 +42,7 @@ export async function loadTxns(userId: string, currency: string, from?: string, 
       and(
         eq(transactions.userId, userId),
         isNull(transactions.supersededBy),
+        eq(transactions.pending, pending),
         eq(transactions.currency, currency),
         from ? gte(transactions.postedOn, from) : undefined,
         to ? lte(transactions.postedOn, to) : undefined,
@@ -38,11 +52,11 @@ export async function loadTxns(userId: string, currency: string, from?: string, 
   return rows.map((r) => ({ ...r, amount: num(r.amount), direction: r.direction === "credit" ? "credit" : "debit" }));
 }
 
-/** Months with any non-superseded transaction in the currency, newest first. */
+/** Months with any non-superseded, posted transaction in the currency, newest first. */
 export async function loadAvailableMonths(userId: string, currency: string): Promise<string[]> {
   const rows = await db.execute<{ m: string }>(sql`
     SELECT DISTINCT to_char(posted_on, 'YYYY-MM') AS m FROM transactions
-    WHERE user_id = ${userId} AND superseded_by IS NULL AND currency = ${currency}
+    WHERE user_id = ${userId} AND superseded_by IS NULL AND pending = false AND currency = ${currency}
     ORDER BY m DESC`);
   return rows.rows.map((r) => r.m);
 }

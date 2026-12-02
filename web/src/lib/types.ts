@@ -256,7 +256,9 @@ export type Transaction = {
   amount: number;
   direction: Direction;
   currency: string;
-  sourceKind: "statement" | "alert" | "csv" | "manual";
+  sourceKind: "statement" | "alert" | "csv" | "manual" | "bank";
+  /** Linked-bank row the bank still shows as pending: listed, not counted until it posts (absent on an older API). */
+  pending?: boolean;
   categoryLocked: boolean;
   receiptId: string | null;
   tags?: string[];
@@ -359,6 +361,8 @@ export type Dashboard = {
   netWorth?: { netWorth: number; assets: number; liabilities: number; asOf: string | null } | null;
   /** Unpaid cards due within 14 days or overdue ([] in household view; absent on an older API). */
   upcomingDues?: CardDue[];
+  /** Pending bank spend this month, not counted in the totals until it posts (null in household view; absent on an older API). */
+  pending?: { count: number; amount: number } | null;
 };
 
 export type SafeToSpend = {
@@ -366,6 +370,8 @@ export type SafeToSpend = {
   basis: "budget" | "category_budgets" | "income";
   base: number;
   spent: number;
+  /** Pending bank charges this month (absent on an older API). */
+  pending?: number;
   upcoming: number;
   upcomingItems: Array<{ merchant: string; amount: number; expectedOn: string }>;
   amount: number;

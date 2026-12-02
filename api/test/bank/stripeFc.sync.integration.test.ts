@@ -84,10 +84,11 @@ describe("Stripe FC sync (PGlite)", () => {
     expect(await connectionIdsForItem("teller", CARD.id)).toEqual([]);
 
     const second = await syncConnection(connId, lookup);
-    expect(second).toMatchObject({ status: "ok", added: 3, superseded: 1 });
+    expect(second).toMatchObject({ status: "ok", added: 4, superseded: 1 });
     const rows = await db.select().from(transactions).where(eq(transactions.userId, userId));
     const bank = rows.filter((r) => r.sourceKind === "bank");
-    expect(bank.map((r) => r.providerTxnId).sort()).toEqual(["stripe:fctxn_Fake101", "stripe:fctxn_Fake102", "stripe:fctxn_Fake103"]);
+    expect(bank.map((r) => r.providerTxnId).sort()).toEqual(["stripe:fctxn_Fake101", "stripe:fctxn_Fake102", "stripe:fctxn_Fake103", "stripe:fctxn_Fake104"]);
+    expect(bank.find((r) => r.providerTxnId === "stripe:fctxn_Fake104")!.pending).toBe(true);
     const coffee = bank.find((r) => r.providerTxnId === "stripe:fctxn_Fake101")!;
     expect(rows.find((r) => r.id === stmtId)!.supersededBy).toBe(coffee.id);
     expect(coffee).toMatchObject({ category: "travel", categoryLocked: true, fingerprint: "bank:stripe:fctxn_Fake101" });
@@ -100,7 +101,7 @@ describe("Stripe FC sync (PGlite)", () => {
     const out = await syncConnection(connId, lookup);
     expect(out).toMatchObject({ status: "ok", added: 0, removed: 1 });
     const bank = await db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.sourceKind, "bank")));
-    expect(bank.map((r) => r.providerTxnId).sort()).toEqual(["stripe:fctxn_Fake101", "stripe:fctxn_Fake103"]);
+    expect(bank.map((r) => r.providerTxnId).sort()).toEqual(["stripe:fctxn_Fake101", "stripe:fctxn_Fake103", "stripe:fctxn_Fake104"]);
   });
 
   it("disconnected webhook marks reauth by account id", async () => {
@@ -119,6 +120,6 @@ describe("Stripe FC sync (PGlite)", () => {
     expect(paths.indexOf("unsubscribe")).toBeLessThan(paths.indexOf("disconnect"));
     expect(await db.select().from(bankConnections).where(eq(bankConnections.userId, userId))).toEqual([]);
     const bank = await db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.sourceKind, "bank")));
-    expect(bank).toHaveLength(2);
+    expect(bank).toHaveLength(3);
   });
 });

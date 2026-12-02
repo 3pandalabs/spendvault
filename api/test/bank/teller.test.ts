@@ -67,7 +67,7 @@ describe("teller: provider over a fake transport", () => {
     expect(seen[0].headers.authorization).toBe(`Basic ${Buffer.from(`${TOKEN}:`).toString("base64")}`);
   });
 
-  it("syncs posted rows of open accounts, skips pending and closed, reports a complete window", async () => {
+  it("syncs posted + pending rows of open accounts, skips closed, reports a complete window", async () => {
     const seen: HttpRequest[] = [];
     const p = provider(
       fakeTeller(
@@ -80,7 +80,8 @@ describe("teller: provider over a fake transport", () => {
       ),
     );
     const res = await p.syncTransactions(TOKEN, "2026-11-25", "2026-11-28");
-    expect(res.transactions.map((t) => t.id).sort()).toEqual(["txn_fake101", "txn_fake102", "txn_fake103"]);
+    expect(res.transactions.map((t) => t.id).sort()).toEqual(["txn_fake101", "txn_fake102", "txn_fake103", "txn_fake104"]);
+    expect(res.transactions.find((t) => t.id === "txn_fake104")!.pending).toBe(true);
     // 10-day rewind before the cursor; payroll on 11-10 is outside it.
     const q = new URL(seen.find((r) => r.url.includes("acc_fake001/transactions"))!.url).searchParams;
     expect(q.get("start_date")).toBe("2026-11-15");
