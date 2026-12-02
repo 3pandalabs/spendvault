@@ -314,7 +314,8 @@ export type AlertKind =
   | "warranty"
   | "refund_missing"
   | "trial_converted"
-  | "statement_ready";
+  | "statement_ready"
+  | "annual_fee_due";
 
 export type Alert = {
   id: string;
@@ -488,7 +489,7 @@ export type Savings = {
   duplicates: Array<{ merchant: string; amount: number; dates: string[]; transactionIds: string[] }>;
   tips: Array<{
     id: string;
-    kind: "subscription" | "fee" | "category" | "card" | "duplicate";
+    kind: "subscription" | "fee" | "category" | "card" | "duplicate" | "idle_cash";
     title: string;
     body: string;
     monthlySaving: number;

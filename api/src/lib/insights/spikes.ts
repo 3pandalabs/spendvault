@@ -73,6 +73,7 @@ export function detectSpikes(input: SpikeInput): AlertCandidate[] {
     ...largeNew,
     ...priceHikes(ctx),
     ...feeAlerts(ctx),
+    ...annualFeeDueAlerts(ctx),
     ...duplicateAlerts(ctx),
     ...newSubscriptionAlerts(ctx),
     ...budgetAlerts({ txns, currency: input.currency, today: input.today, budgets: input.budgets ?? [], monthlyBudget: input.monthlyBudget, monthlyRollover: input.monthlyRollover }),
@@ -82,6 +83,42 @@ export function detectSpikes(input: SpikeInput): AlertCandidate[] {
 type Ctx = { txns: Txn[]; currency: string; today: string; recurring: Recurring[]; entries: SpendEntry[] };
 
 const pct = (cur: number, base: number) => Math.round(((cur - base) / base) * 100);
+
+// ------------------------------------------------------------- annual_fee_due
+
+/** Heads-up window: the fee's one-year mark is 7 to 45 days away. */
+const ANNUAL_FEE_MIN_DAYS = 7;
+const ANNUAL_FEE_MAX_DAYS = 45;
+
+/**
+ * An annual/membership fee charged about a year ago is likely due again soon.
+ * One alert per account per expected month; skipped when that account already
+ * shows a newer annual fee (the renewal posted, or the cycle moved).
+ */
+export function annualFeeDueAlerts(ctx: Pick<Ctx, "txns" | "currency" | "today">): AlertCandidate[] {
+  const fees = ctx.txns.filter((t) => isFee(t) && classifyFee(t.descriptionRaw) === "annual_fee" && t.amount >= threshold(1000, ctx.currency));
+  const out: AlertCandidate[] = [];
+  for (const t of fees) {
+    const expected = addDays(t.postedOn, 365);
+    const daysLeft = daysBetween(ctx.today, expected);
+    if (expected <= ctx.today || daysLeft < ANNUAL_FEE_MIN_DAYS || daysLeft > ANNUAL_FEE_MAX_DAYS) continue;
+    if (fees.some((o) => o.accountId === t.accountId && o.postedOn > t.postedOn)) continue;
+    const amt = formatMoney(t.amount, ctx.currency);
+    out.push({
+      kind: "annual_fee_due",
+      dedupeKey: `annual_fee_due:${t.accountId}:${monthOf(expected)}`,
+      title: `A ${amt} annual fee is likely due around ${dayLabel(expected, false)}`,
+      body:
+        `This card charged a ${amt} annual fee on ${dayLabel(t.postedOn)}, so the next one is likely around ${dayLabel(expected)}. ` +
+        `If you want it waived, or want to move to a card with no annual fee, call the issuer before it posts.`,
+      category: "fees_charges",
+      amount: round2(t.amount),
+      periodStart: expected,
+      data: { accountId: t.accountId, transactionId: t.id },
+    });
+  }
+  return out;
+}
 
 // ------------------------------------------------------------- category_spike
 

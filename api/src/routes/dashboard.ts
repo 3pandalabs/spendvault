@@ -10,7 +10,7 @@ import { notFound } from "../lib/errors.js";
 import { computeDashboard } from "../lib/insights/dashboard.js";
 import { scopeUserIds } from "../lib/household/db.js";
 import { budgetLines } from "../lib/insights/budgets.js";
-import { alertView, loadAccountLabels, loadAvailableMonths, loadBudgets, loadNetWorthInputs, loadTxns } from "../lib/insights/load.js";
+import { alertView, loadAccountLabels, loadAvailableMonths, loadBudgets, loadCheckingBalances, loadNetWorthInputs, loadTxns } from "../lib/insights/load.js";
 import { computeNetWorth } from "../lib/insights/networth.js";
 import { detectRecurring } from "../lib/insights/recurring.js";
 import { computeSafeToSpend } from "../lib/insights/safeToSpend.js";
@@ -184,7 +184,7 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
   app.get("/savings", { preHandler: requireAuth }, async (req) => {
     const userId = req.userId!;
     const { currency, today } = await userBasics(userId);
-    const txns = await loadTxns(userId, currency, addDays(today, -400));
-    return computeSavings({ txns, currency, today });
+    const [txns, checking] = await Promise.all([loadTxns(userId, currency, addDays(today, -400)), loadCheckingBalances(userId, currency)]);
+    return computeSavings({ txns, currency, today, checking });
   });
 }

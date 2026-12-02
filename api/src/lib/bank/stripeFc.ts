@@ -168,6 +168,7 @@ export function parseFcAccount(raw: unknown): (BankAccount & { subscribed: boole
     name: (a.display_name ?? "").trim() || DEFAULT_NAME[kind],
     kind,
     last4: (a.last4 ?? "").replace(/\D/g, "").slice(-4),
+    subtype: a.subcategory?.trim().toLowerCase() || null,
     currency: (currencies[0] || "usd").toUpperCase(),
     open: a.status === "active",
     balance: parseFcBalance(a),

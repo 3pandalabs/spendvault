@@ -9,9 +9,12 @@
 //    is folded proportionally into the fee tips instead of being its own tip;
 //  - the card-rewards tip is computed on the category spend left AFTER the
 //    nudge: min(3-month average, the nudge's 6-month-average target);
-//  - a duplicate charge is a one-off refund, counted as amount / 12 per month.
+//  - a duplicate charge is a one-off refund, counted as amount / 12 per month;
+//  - idle cash is interest the user could EARN, not spend they cut: it claims
+//    nothing from any category.
 
 import { classifyFee, detectDuplicates, feeLabel, isFee, type FeeType } from "./fees.js";
+import { totalSpend } from "./budgets.js";
 import { detectRecurring, isSubscriptionLike, type Recurring } from "./recurring.js";
 import {
   addMonths,
@@ -30,7 +33,7 @@ import {
   type Txn,
 } from "./util.js";
 
-export type Tip = { id: string; kind: "subscription" | "fee" | "category" | "card" | "duplicate"; title: string; body: string; monthlySaving: number };
+export type Tip = { id: string; kind: "subscription" | "fee" | "category" | "card" | "duplicate" | "idle_cash"; title: string; body: string; monthlySaving: number };
 
 export type SavingsData = {
   estimatedMonthlySavings: number;
@@ -54,10 +57,30 @@ const SERVICE_TYPES: Array<{ key: string; noun: string; match: RegExp }> = [
   { key: "video", noun: "video streaming", match: /netflix|prime\s*video|amazon\s*prime|hotstar|jiocinema|sonyliv|zee5|disney|hulu|peacock|\bmax\b|paramount/i },
 ];
 
+/**
+ * Idle cash (USD only). ASSUMED savings rate: a plain number we picked, not a
+ * quote from any bank; the copy says so. Review it when rates move.
+ */
+export const IDLE_CASH_APY = 0.035;
+/** A linked balance older than this is too stale to give advice on. */
+const IDLE_CASH_MAX_AGE_DAYS = 14;
+/** Keep this many months of average spending in checking, and never less than IDLE_CASH_MIN_BUFFER. */
+const IDLE_CASH_BUFFER_MONTHS = 2;
+const IDLE_CASH_MIN_BUFFER = 2000;
+/** Below this much spare cash the tip isn't worth showing. */
+const IDLE_CASH_MIN = 1000;
+
 /** Discretionary categories that get nudges / card tips (fees and buckets excluded). */
 const NUDGE_EXCLUDED = new Set(["fees_charges", "cash", "other", "subscriptions"]);
 
-export function computeSavings(opts: { txns: readonly Txn[]; currency: string; today: string; recurring?: Recurring[] }): SavingsData {
+export function computeSavings(opts: {
+  txns: readonly Txn[];
+  currency: string;
+  today: string;
+  recurring?: Recurring[];
+  /** Linked CHECKING accounts counted in net worth (load.ts loadCheckingBalances). */
+  checking?: ReadonlyArray<{ balance: number; asOf: string }>;
+}): SavingsData {
   const { currency, today } = opts;
   const txns = usable(opts.txns, currency).filter((t) => daysBetween(t.postedOn, today) <= 365);
   const fmt = (n: number) => formatMoney(n, currency);
@@ -239,6 +262,30 @@ export function computeSavings(opts: { txns: readonly Txn[]; currency: string; t
           `You spend about ${fmt(remaining)} a month on ${label}. A card with 5% back on ${label} would earn ~${fmt(saving)}/month. ` +
           `Check current reward terms before applying, and only if you pay the bill in full every month.`,
         monthlySaving: saving,
+      });
+    }
+  }
+
+  // ---- idle cash: checking balance above ~2 months of spending (USD, fresh linked balances only)
+  const fresh = (opts.checking ?? []).filter((c) => c.balance > 0 && daysBetween(c.asOf.slice(0, 10), today) <= IDLE_CASH_MAX_AGE_DAYS);
+  const spendMonths = complete.slice(-3);
+  if (currency === "USD" && fresh.length > 0 && spendMonths.length > 0) {
+    const total = fresh.reduce((s, c) => s + c.balance, 0);
+    const avgSpend = spendMonths.reduce((s, m) => s + totalSpend(txns, currency, m), 0) / spendMonths.length;
+    const buffer = Math.max(IDLE_CASH_BUFFER_MONTHS * avgSpend, IDLE_CASH_MIN_BUFFER);
+    const idle = Math.floor((total - buffer) / 100) * 100;
+    if (idle >= IDLE_CASH_MIN) {
+      const yearly = round2(idle * IDLE_CASH_APY);
+      const rate = `${+(IDLE_CASH_APY * 100).toFixed(2)}%`;
+      tips.push({
+        id: "idle_cash",
+        kind: "idle_cash",
+        title: `About ${fmt(idle)} is sitting in checking`,
+        body:
+          `Your checking ${fresh.length > 1 ? "accounts hold" : "account holds"} ${fmt(total)}. Keeping ${fmt(buffer)} for about two months of spending ` +
+          `leaves about ${fmt(idle)} that earns little or nothing. In a savings account paying ${rate} a year it would earn about ${fmt(yearly)} a year. ` +
+          `${rate} is an example, not a quote: check current rates before moving money.`,
+        monthlySaving: round2(yearly / 12),
       });
     }
   }

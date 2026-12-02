@@ -39,7 +39,7 @@ import {
   syncConnection,
 } from "../../src/lib/bank/db.js";
 import { encrypt } from "../../src/lib/crypto.js";
-import { loadNetWorthInputs } from "../../src/lib/insights/load.js";
+import { loadCheckingBalances, loadNetWorthInputs } from "../../src/lib/insights/load.js";
 import { computeNetWorth } from "../../src/lib/insights/networth.js";
 import { createStripeFcProvider, tokenFor } from "../../src/lib/bank/stripeFc.js";
 import { CARD, CHECKING, CUSTOMER, INVEST, SESSION_ID, completeBalanceRefresh, fakeStripe } from "../fixtures/stripeFc.js";
@@ -73,6 +73,10 @@ describe("linked balances (PGlite)", () => {
     expect(rows.map((r) => r.kind).sort()).toEqual(["bank", "credit_card", "investment"]);
     for (const r of rows) expect(r).toMatchObject({ institution: "x_robinhood", institutionName: "Robinhood" });
     const card = rows.find((r) => r.kind === "credit_card")!;
+    // 0010: the provider's sub-type is kept; only checking feeds the idle-cash tip.
+    expect(rows.find((r) => r.kind === "bank")!.subtype).toBe("checking");
+    expect(await loadCheckingBalances(userId, "USD")).toHaveLength(1);
+    expect(await loadCheckingBalances(otherId, "USD")).toEqual([]);
     expect(Number(card.balance)).toBe(-86.46);
     expect(card.balanceAsOf).toBeInstanceOf(Date);
     expect(f.state.balanceRefreshes).toEqual([]); // nothing paid yet

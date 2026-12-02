@@ -26,6 +26,8 @@ export type BankAccount = {
   /** Our accounts.kind: credit_card | bank | investment (balance only: never subscribed to or synced for transactions). */
   kind: "credit_card" | "bank" | "investment";
   last4: string;
+  /** The provider's own sub-type, lowercase ("checking", "savings", ...). Null/undefined = unknown. */
+  subtype?: string | null;
   currency: string;
   open: boolean;
   /**
