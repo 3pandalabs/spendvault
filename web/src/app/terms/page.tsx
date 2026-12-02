@@ -25,7 +25,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of Use"
-      updated="27 November 2026"
+      updated="2 December 2026"
       toc={TOC}
       intro={
         <p>
@@ -56,6 +56,10 @@ export default function TermsPage() {
           <li>You must be 18 or older and give accurate account details.</li>
           <li>Keep your password and your private forwarding address secret. Anything sent to that address goes into your account.</li>
           <li>Send only statements for accounts you own or are authorised to use.</li>
+          <li>
+            Your SpendVault account also signs you in to PennyVault, our saving-habits app. These terms cover both; PennyVault never holds or
+            moves your money.
+          </li>
         </UL>
       </Section>
 

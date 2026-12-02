@@ -22,6 +22,14 @@ describe("new user alert", () => {
     expect(m.html).not.toContain('<b>"Bloggs"');
   });
 
+  it("names the companion app a sign-up came from; subject unchanged", () => {
+    const m = newUserMail("ops@example.com", { ...u, source: "pennyvault" });
+    expect(m.subject).toBe("SpendVault New user");
+    expect(m.text).toContain("Signed up from: PennyVault");
+    expect(newUserMail("ops@example.com", { ...u, source: "spendvault" }).text).not.toContain("Signed up from");
+    expect(newUserMail("ops@example.com", u).text).not.toContain("Signed up from");
+  });
+
   it("omits the name row when there is none", () => {
     expect(newUserMail("ops@example.com", u).text).not.toContain("Name:");
   });

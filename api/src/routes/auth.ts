@@ -11,7 +11,7 @@ import { passwordResetTokens, sessions, users } from "../db/schema.js";
 import { env } from "../env.js";
 import { actionMail, mailerConfigured, sendMail } from "../lib/mailer.js";
 import { BASE_CURRENCIES, signupBaseCurrency } from "../lib/currency.js";
-import { notifyNewUser } from "../lib/newUserAlert.js";
+import { notifyNewUser, SIGNUP_SOURCES } from "../lib/newUserAlert.js";
 import { newInboundToken, userView } from "../lib/users.js";
 import { keyedLimiter } from "../lib/clientKey.js";
 import { globalLimiter, registerRateLimit } from "../plugins/rateLimit.js";
@@ -65,6 +65,8 @@ export async function authRoutes(fastify: FastifyInstance) {
           password,
           displayName: z.string().trim().min(1).max(120),
           baseCurrency: z.enum(BASE_CURRENCIES).optional(),
+          // Which app the sign-up came from (only the new-user alert uses it; not stored).
+          source: z.enum(SIGNUP_SOURCES).optional(),
         }),
       },
     },
@@ -85,7 +87,7 @@ export async function authRoutes(fastify: FastifyInstance) {
       if (!user) return reply.code(409).send({ error: "registration_failed", code: "CONFLICT" });
       // Org-inbox "SpendVault New user" alert: fire-and-forget, never awaited.
       notifyNewUser(
-        { email: user.email, userId: user.id, displayName: user.displayName, at: user.createdAt },
+        { email: user.email, userId: user.id, displayName: user.displayName, at: user.createdAt, source: b.source },
         { send: sendMail, configured: mailerConfigured, log: (m) => req.log.warn(m) },
       );
       return reply.code(201).send(await tokens(user));

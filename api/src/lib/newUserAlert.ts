@@ -23,13 +23,19 @@ export function newUserAlertTo(raw: string | undefined = process.env.NEW_USER_AL
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const oneLine = (s: string) => s.replace(/[\r\n]+/g, " ").trim().slice(0, 200);
 
-export type NewUser = { email: string; userId: string; displayName?: string | null; at?: Date };
+/** Companion apps that sign people up with a SpendVault account (POST /auth/signup `source`). */
+export const SIGNUP_SOURCES = ["spendvault", "pennyvault"] as const;
+export type SignupSource = (typeof SIGNUP_SOURCES)[number];
+const SOURCE_LABEL: Record<SignupSource, string> = { spendvault: "SpendVault", pennyvault: "PennyVault" };
+
+export type NewUser = { email: string; userId: string; displayName?: string | null; at?: Date; source?: SignupSource };
 
 export function newUserMail(to: string, u: NewUser): Mail {
   const at = (u.at ?? new Date()).toISOString().replace("T", " ").slice(0, 16) + " UTC";
   const name = u.displayName ? oneLine(u.displayName) : "";
   const rows: [string, string][] = [
     ["App", "SpendVault"],
+    ...(u.source && u.source !== "spendvault" ? ([["Signed up from", SOURCE_LABEL[u.source]]] as [string, string][]) : []),
     ["Email", oneLine(u.email)],
     ...(name ? ([["Name", name]] as [string, string][]) : []),
     ["Signed up", at],

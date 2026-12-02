@@ -10,7 +10,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
 - `GET /metrics` (Bearer METRICS_TOKEN; 503 if unset) → org envelope; `counts`: `users, documents, documentsLast24h, documentsNeedingPassword, documentsFailed, transactions, alertsLast7d, whatsappLinkedUsers, activeSessions, receipts`
 
 ## Auth (same scheme as BorrowVault)
-- `POST /auth/signup` `{ email, password (>=10), displayName, baseCurrency? ("USD"|"INR") }` → 201 `AuthResponse`; 409 `registration_failed` (`baseCurrency` defaults to `"USD"`; the web client sends `"INR"` for browsers on India time. A 201 also fires the fire-and-forget "SpendVault New user" email to `NEW_USER_ALERT_EMAIL`)
+- `POST /auth/signup` `{ email, password (>=10), displayName, baseCurrency? ("USD"|"INR"), source? ("spendvault"|"pennyvault") }` → 201 `AuthResponse`; 409 `registration_failed` (`baseCurrency` defaults to `"USD"`; the web client sends `"INR"` for browsers on India time. A 201 also fires the fire-and-forget "SpendVault New user" email to `NEW_USER_ALERT_EMAIL`; `source` = the companion app the sign-up came from, shown as "Signed up from" in that email and not stored)
 - `POST /auth/login` `{ email, password }` → `AuthResponse`; 401 `invalid_credentials`
 - `POST /auth/refresh` `{ refreshToken }` → `AuthResponse` (rotates)
 - `POST /auth/logout` (auth) `{ refreshToken }` → 204
@@ -145,7 +145,7 @@ Sync (`bankSyncWorkflow`, id `bank-<connectionId>`; PROCESS_INLINE → in-proces
 - `GET /categories` → `{ items: Array<{ key, label, essential: boolean, spend: boolean }> }` (public)
 
 ## Dashboard
-- `GET /dashboard?month=YYYY-MM&scope=me|household&member=all|<userId>` (default: latest month with data, else current; `scope=household` combines members' transactions in the caller's base currency, account labels get the partner's first name, `recentAlerts` is empty and the planning fields below are null) →
+- `GET /dashboard?month=YYYY-MM&scope=me|household&member=all|<userId>` (default: latest month with data, else current; `availableMonths` = months with data, newest first, plus the current month at the top when the user has any data but none yet this month; `scope=household` combines members' transactions in the caller's base currency, account labels get the partner's first name, `recentAlerts` is empty and the planning fields below are null) →
   ```
   { month, currency, availableMonths: string[],
     totals: { spend, previousMonthSpend, avg3MonthSpend, income, txnCount },

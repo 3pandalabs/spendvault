@@ -60,8 +60,11 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       const ids = scope.ids;
       const household = req.query.scope === "household" && scope.members.length > 0;
       const months = await Promise.all(ids.map((id) => loadAvailableMonths(id, currency)));
-      const availableMonths = [...new Set(months.flat())].sort().reverse();
-      const month = req.query.month ?? availableMonths[0] ?? monthOf(today);
+      const withData = [...new Set(months.flat())].sort().reverse();
+      // Open on the latest month WITH data, but always list the current month too
+      // (early in a month nothing has posted yet, and a missing month looks broken).
+      const month = req.query.month ?? withData[0] ?? monthOf(today);
+      const availableMonths = withData.length && !withData.includes(monthOf(today)) ? [monthOf(today), ...withData] : withData;
       const nameOf = new Map(scope.members.map((m) => [m.userId, m.displayName.split(/\s+/)[0] || m.displayName]));
       const [txnLists, accountLists, recent, itemizedLists, counts] = await Promise.all([
         Promise.all(ids.map((id) => loadTxns(id, currency, monthStart(addMonths(month, -11)), monthEnd(month)))),
