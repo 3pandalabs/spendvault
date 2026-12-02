@@ -6,7 +6,7 @@ import { db, type DbOrTx } from "../db/index.js";
 import { accounts, goalContributions, receiptItems, receipts, refundWatches, savingRules, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
 import { cardDues, type CardDue, type CardStatementInput } from "./insights/cards.js";
 import { goalProgress } from "./insights/goals.js";
-import { computeSavingRules, STREAK_WINDOW_DAYS, type SavingRuleInput, type SavingRuleKind, type SettledContribution } from "./insights/savingRules.js";
+import { computeSavingRules, ruleHits, STREAK_WINDOW_DAYS, type SavingRuleInput, type SavingRuleKind, type SettledContribution } from "./insights/savingRules.js";
 import { accountLabel, loadTxns } from "./insights/load.js";
 import { resolveRefunds, refundStatus, type RefundWatchInput } from "./insights/refunds.js";
 import { addDays, round2 } from "./insights/util.js";
@@ -136,6 +136,15 @@ export async function loadSavingRules(userId: string, currency: string, today: s
     owedByGoal: out.owedByGoal,
     streak: out.streak,
   };
+}
+
+/** GET /saving-rules/hits: which transactions earned what for which rule, posted in [from, to]. Scoped to the caller. */
+export async function loadSavingRuleHits(userId: string, currency: string, today: string, from: string, to: string) {
+  const { inputs } = await savingRuleInputs(db, userId);
+  const end = to < today ? to : today;
+  if (!inputs.length || from > end) return { currency, from, to, items: [] };
+  const txns = await loadTxns(userId, currency, from, end);
+  return { currency, from, to, items: ruleHits(inputs, txns, currency, today) };
 }
 
 /** Total owed across goals (weekly/monthly digest line). */
