@@ -642,8 +642,32 @@ export type Goal = {
     recentMonthlyPace: number;
     status: GoalStatus;
   };
-  contributions: Array<{ id: string; amount: number; contributedOn: string; note: string | null; createdAt: string }>;
+  contributions: Array<{ id: string; amount: number; contributedOn: string; note: string | null; source?: "rules" | null; createdAt: string }>;
 };
+
+// ---- 0011: saving rules (SpendVault never moves money) ----
+export type SavingRuleKind = "per_purchase" | "payday";
+export type SavingRule = {
+  id: string;
+  goalId: string;
+  kind: SavingRuleKind;
+  match: string | null;
+  category: string | null;
+  minAmount: number | null;
+  /** Dollars per hit (per_purchase) or percent (payday). */
+  amount: number;
+  active: boolean;
+  startsOn: string;
+  createdAt: string;
+  stats: { hitsThisWeek: number; earnedThisWeek: number; hits: number; earned: number };
+};
+export type SavingRules = {
+  currency: string;
+  rules: SavingRule[];
+  owedByGoal: Array<{ goalId: string; owed: number }>;
+  streak: { current: number; best90: number; through: string | null };
+};
+export type SavingRuleInput = { goalId: string; kind: SavingRuleKind; match?: string | null; category?: string | null; minAmount?: number | null; amount: number };
 
 export type AskTurn = { role: "user" | "assistant"; text: string };
 export type AskAnswer = { answer: string; toolsUsed: string[]; usage: { used: number; limit: number } };

@@ -488,9 +488,29 @@ export const goalContributions = pgTable(
     amount: numeric("amount", { precision: 14, scale: 2 }).notNull(), // negative = withdrawal
     contributedOn: date("contributed_on").notNull(),
     note: text("note"),
+    source: text("source"), // 0011: 'rules' = settled from saving rules; null = logged by hand
     createdAt: createdAt(),
   },
   (t) => [index("goal_contributions_goal").on(t.goalId, t.contributedOn)],
+);
+
+// 0011 saving rules: a tally owed to a goal (lib/insights/savingRules.ts). No money moves.
+export const savingRules = pgTable(
+  "saving_rules",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    goalId: uuid("goal_id").notNull().references(() => savingsGoals.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // per_purchase | payday
+    match: text("match"),
+    category: text("category"),
+    minAmount: numeric("min_amount", { precision: 14, scale: 2 }),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(), // dollars per hit, or percent for payday
+    active: boolean("active").notNull().default(true),
+    startsOn: date("starts_on").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("saving_rules_user").on(t.userId)],
 );
 
 // Ask SpendVault token usage (never the question or the answer).

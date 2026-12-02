@@ -82,6 +82,8 @@ export type DigestExtras = {
   newSubscriptions: Array<{ merchant: string; amount: number | null }>;
   upcomingDues: Array<{ label: string; dueDate: string; amount: number | null }>;
   alertCount: number;
+  /** 0011: total owed to goals by saving rules (0 / absent → no line). */
+  rulesOwed?: number;
 };
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -89,7 +91,7 @@ const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 /** Nothing happened in the period → no email. */
 export const digestWorthSending = (s: DigestSummary) => s.txnCount > 0;
 
-export function buildPeriodDigest(to: string, displayName: string, s: DigestSummary, x: DigestExtras, urls: { app: string; settings: string }): Mail {
+export function buildPeriodDigest(to: string, displayName: string, s: DigestSummary, x: DigestExtras, urls: { app: string; settings: string; goals?: string }): Mail {
   const fmt = (n: number) => formatMoney(n, s.currency);
   const what = s.period.kind === "weekly" ? "week" : "month";
   const subject = `SpendVault: ${fmt(s.spend)} spent in ${s.period.label}`;
@@ -104,6 +106,7 @@ export function buildPeriodDigest(to: string, displayName: string, s: DigestSumm
   if (s.topCategories.length) lines.push({ head: "Top categories", items: s.topCategories.map((c) => `${c.label}: ${fmt(c.amount)}`) });
   if (x.newSubscriptions.length) lines.push({ head: "New subscriptions", items: x.newSubscriptions.map((n) => `${n.merchant}${n.amount !== null ? ` ${fmt(n.amount)}` : ""}`) });
   if (x.upcomingDues.length) lines.push({ head: "Card payments coming up", items: x.upcomingDues.map((d) => `${d.label}: due ${dayLabel(d.dueDate)}${d.amount !== null ? ` (${fmt(d.amount)})` : ""}`) });
+  if (x.rulesOwed && x.rulesOwed > 0) lines.push({ head: "Saving rules", items: [`You owe your goals ${fmt(x.rulesOwed)} from your saving rules: ${urls.goals ?? urls.app}`] });
   if (x.alertCount) lines.push({ head: "Alerts", items: [`${x.alertCount} new alert${x.alertCount === 1 ? "" : "s"} this ${what}`] });
   const intro = `You spent ${fmt(s.spend)} in ${s.period.label} across ${s.txnCount} transaction${s.txnCount === 1 ? "" : "s"}.${change}`;
   const footer = `You get this ${s.period.kind} summary because it's on in SpendVault settings: ${urls.settings}`;

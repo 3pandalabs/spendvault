@@ -28,6 +28,8 @@ import type {
   CategoryInfo,
   CategoryRule,
   Goal,
+  SavingRuleInput,
+  SavingRules,
   PriceTrack,
   RefundWatch,
   ReturnsOverview,
@@ -108,6 +110,11 @@ const MESSAGE_COPY: Record<string, string> = {
   refund_debits_only: "Only charges can be returned.",
   amount_required: "Enter the refund amount you expect.",
   too_many_goals: "You can have up to 20 goals.",
+  too_many_rules: "You can have up to 10 saving rules.",
+  match_or_category_required: "Enter a merchant or pick a category.",
+  invalid_amount: "Enter an amount (payday rules take 1 to 50 percent).",
+  invalid_rule_category: "Pick a spending category.",
+  nothing_owed: "Nothing is owed to this goal right now.",
   ask_limit_reached: "That's today's 20 questions. Ask again tomorrow.",
   ask_failed: "Couldn't get an answer just now. Try again in a moment.",
   invalid_tag: "Pick one of the tax tags.",
@@ -482,6 +489,12 @@ export const deleteGoal = (id: string) => call<void>(`/goals/${enc(id)}`, { meth
 export const addContribution = (id: string, b: { amount: number; contributedOn?: string; note?: string | null }) =>
   call<Goal>(`/goals/${enc(id)}/contributions`, { method: "POST", body: b });
 export const deleteContribution = (id: string, cid: string) => call<Goal>(`/goals/${enc(id)}/contributions/${enc(cid)}`, { method: "DELETE" });
+export const listSavingRules = () => call<SavingRules>("/saving-rules");
+export const createSavingRule = (b: SavingRuleInput) => call<SavingRules>("/saving-rules", { method: "POST", body: b });
+export const updateSavingRule = (id: string, b: { active?: boolean; amount?: number; minAmount?: number | null; match?: string | null; category?: string | null }) =>
+  call<SavingRules>(`/saving-rules/${enc(id)}`, { method: "PATCH", body: b });
+export const deleteSavingRule = (id: string) => call<void>(`/saving-rules/${enc(id)}`, { method: "DELETE" });
+export const settleSavingRules = (goalId: string) => call<SavingRules>("/saving-rules/settle", { method: "POST", body: { goalId } });
 export const getAskUsage = () => call<AskUsage>("/ask/usage");
 export const ask = (question: string, history: AskTurn[] = []) => call<AskAnswer>("/ask", { method: "POST", body: { question, history } });
 

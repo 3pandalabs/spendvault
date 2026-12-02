@@ -40,7 +40,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
   ```
 - `PATCH /me` `{ displayName?, alertEmails?, deleteOriginals?, baseCurrency? ("USD"|"INR"), monthlyBudget?: number|null, timezone?: string|null, digestWeekly?: boolean, digestMonthly?: boolean, businessMode?: boolean, businessName?: string|null (≤ 80), dealsHidden?: boolean, dealsZip?: string|null (5 digits) }` → `Me` (`monthlyBudget` 0/null clears it; an unknown `timezone` → 400)
 - `DELETE /me` `{ password }` → 204. Cancels any Stripe subscription (best effort), leaves any household, then deletes the user and ALL their data (cascade). 401 `invalid_credentials`.
-- `GET /me/export` → `{ transactions: Transaction[], accounts: Account[], alerts: Alert[], receipts: Array<Receipt & { items: ReceiptItem[] }>, splits, refunds, goals, categoryRules, calculatorScenarios }` (JSON download of everything parsed; always free)
+- `GET /me/export` → `{ transactions: Transaction[], accounts: Account[], alerts: Alert[], receipts: Array<Receipt & { items: ReceiptItem[] }>, splits, refunds, goals, savingRules, categoryRules, calculatorScenarios }` (JSON download of everything parsed; always free)
 - `GET /me/export/transactions.csv` → `text/csv` (UTF-8 BOM, CRLF): `date, merchant, description, category, amount, direction, signed_amount, currency, account, source, tags, note, receipt_id, transaction_id` (non-superseded, newest first). Text cells starting with `= + - @` get a leading `'` (no formula injection).
 - `GET /me/export/tax.csv?year=YYYY&tag=` (**Plus**) → `text/csv`: `type (transaction|receipt_item), date, merchant, description, category, amount, currency, tax_tags, note, transaction_id, receipt_id` for the year's transactions and receipt items carrying a tax tag (`tax-deductible`, `business`, `hsa-fsa`; `tag` narrows to one, 400 `invalid_tag` otherwise). Credits are negative.
 - `GET /me/export/receipt-items.csv` → `text/csv`: `purchase_date, merchant, item, quantity, unit_price, line_total, category, receipt_total, currency, receipt_id, transaction_id`
@@ -269,6 +269,23 @@ monthsLeft counts the current month; monthlyNeeded = remaining / monthsLeft; on 
 - `DELETE /goals/:id` → 204
 - `POST /goals/:id/contributions` `{ amount ≠ 0, contributedOn?, note? }` → 201 `Goal`
 - `DELETE /goals/:id/contributions/:cid` → `Goal`
+
+Contributions also carry `source: "rules"|null` ("rules" = recorded by `POST /saving-rules/settle`, 0011).
+
+## Saving rules (0011)
+Rules that turn the user's own spending into saving. **SpendVault never moves money**: the app keeps a tally ("you owe your goal $X"), the user moves the money in their own bank and taps "I moved it" (settle), which records an ordinary goal contribution marked `source: "rules"`. Free feature (not in `FEATURE_PLANS`); works for statement, CSV, manual and bank-linked rows alike. Pure math in `insights/savingRules.ts`.
+`SavingRule = { id, goalId, kind: "per_purchase"|"payday", match: string|null, category: string|null, minAmount: number|null, amount, active, startsOn, createdAt, stats: { hitsThisWeek, earnedThisWeek, hits, earned } }`
+- `per_purchase`: every spend debit (not superseded, not `NON_SPEND`) whose merchant contains `match` (case-insensitive) and/or whose category = `category` (at least one is required; both → both must match), and amount ≥ `minAmount` when set → `amount` (dollars, 0.01..10,000) per hit.
+- `payday`: every income credit (attributed refunds excluded, same as `incomeTxns`) ≥ `minAmount` (default 200) → `amount` percent (1..50) of it, rounded to cents.
+- Only transactions on/after `startsOn` (the user's "today" when the rule was created) and in the user's base currency count. Week = Monday..today in the user's time zone.
+- Owed per goal = Σ earned by that goal's rules (active or paused) − Σ that goal's `source = "rules"` contributions dated on/after the earliest `startsOn` among its rules; floored at 0. Deleting a rule drops what it earned.
+- Streak = consecutive days ending at min(yesterday, newest transaction date) with no discretionary spend debit; discretionary = a spend debit whose category is not essential (`CATEGORIES[*].essential`) and not `subscriptions`/`fees_charges` (automatic bills, not choices). Days before the first transaction in the last 90 days don't count. `best90` = longest such run in the last 90 days. `through` = the last day counted (null with no data).
+- `GET /saving-rules` → `{ currency, rules: SavingRule[], owedByGoal: Array<{ goalId, owed }>, streak: { current, best90, through: string|null } }` (owedByGoal lists every goal that has rules)
+- `POST /saving-rules` `{ goalId, kind, match?, category?, minAmount?, amount }` → 201 same body as GET (max 10 rules; 400 `too_many_rules`; 400 `match_or_category_required`, `invalid_amount`, `invalid_rule_category`; other user's goal → 404)
+- `PATCH /saving-rules/:id` `{ active?, amount?, minAmount?: number|null, match?: string|null, category?: string|null }` → same body as GET (kind and goal are fixed)
+- `DELETE /saving-rules/:id` → 204
+- `POST /saving-rules/settle` `{ goalId }` → same body as GET after recording the owed amount as a contribution (`note: "From saving rules"`, `source: "rules"`, dated today); 400 `nothing_owed` when owed ≤ 0; other user's goal → 404
+- Weekly/monthly digest: one extra line "You owe your goals $X from your saving rules" (link `/goals`) when the total owed > 0.
 
 ## Ask SpendVault (0003)
 Claude (`ANTHROPIC_MODEL`) answers questions about the caller's OWN data via a short tool loop (`lib/ask/*`). The tools are fixed and parameterized (`spending_summary`, `find_transactions`, `receipt_items`, `subscriptions`, `card_dues`, `budgets`, `savings_goals`), every read is bound to the caller's user id server-side (`ask/db.ts`), inputs are Zod-validated (unknown fields rejected, ranges ≤ 3 years, ≤ 25 rows). No free SQL, no household or other users' data. Aggregated tool results (totals, merchants, dates, amounts) are sent to Anthropic; we store only token usage (`ask_usage`), never the question or answer.

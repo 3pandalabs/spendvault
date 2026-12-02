@@ -8,7 +8,7 @@ import { z } from "zod";
 import { markUserDeleted, requireAuth } from "../auth/plugin.js";
 import { verifySecret } from "../auth/password.js";
 import { db } from "../db/index.js";
-import { accounts, alerts, calculatorScenarios, categoryRules, documents, forwardingConfirmations, goalContributions, receiptItems, receipts, refundWatches, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
+import { accounts, alerts, calculatorScenarios, categoryRules, documents, forwardingConfirmations, goalContributions, receiptItems, receipts, refundWatches, savingRules, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
 import { isValidTimeZone } from "../lib/userTime.js";
 import { isTaxTag, TAX_TAG_KEYS } from "../lib/tax.js";
 import { env } from "../env.js";
@@ -203,9 +203,10 @@ export async function meRoutes(fastify: FastifyInstance) {
         db.select().from(goalContributions).where(eq(goalContributions.userId, userId)),
         db.select().from(categoryRules).where(eq(categoryRules.userId, userId)),
         db.select().from(calculatorScenarios).where(eq(calculatorScenarios.userId, userId)),
+        db.select().from(savingRules).where(eq(savingRules.userId, userId)),
       ]),
     ]);
-    const [splitRows, watchRows, goalRows, contribRows, ruleRows, scenarioRows] = extra;
+    const [splitRows, watchRows, goalRows, contribRows, ruleRows, scenarioRows, savingRuleRows] = extra;
     const itemsBy = new Map<string, (typeof itemRows)[number][]>();
     for (const i of itemRows) itemsBy.set(i.receiptId, [...(itemsBy.get(i.receiptId) ?? []), i]);
     const receiptByTxn = new Map(receiptRows.filter((x) => x.r.transactionId).map((x) => [x.r.transactionId!, x.r.id]));
@@ -227,8 +228,9 @@ export async function meRoutes(fastify: FastifyInstance) {
         targetAmount: num(g.targetAmount),
         targetDate: g.targetDate,
         currency: g.currency,
-        contributions: contribRows.filter((c) => c.goalId === g.id).map((c) => ({ amount: num(c.amount), contributedOn: c.contributedOn, note: c.note })),
+        contributions: contribRows.filter((c) => c.goalId === g.id).map((c) => ({ amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, source: c.source })),
       })),
+      savingRules: savingRuleRows.map((r) => ({ goalId: r.goalId, kind: r.kind, match: r.match, category: r.category, minAmount: toNum(r.minAmount), amount: num(r.amount), active: r.active, startsOn: r.startsOn })),
       categoryRules: ruleRows.map((r) => ({ merchant: r.merchant, category: r.category })),
       calculatorScenarios: scenarioRows.map((r) => ({ calculator: r.calculator, inputs: r.inputs, updatedAt: r.updatedAt.toISOString() })),
     };
