@@ -96,7 +96,7 @@ async function mapAccounts(userId: string, connectionId: string, list: BankAccou
     if (rowId) {
       await db
         .update(accounts)
-        .set({ bankConnectionId: connectionId, currency: a.currency, institutionName: sql`coalesce(${accounts.institutionName}, ${instName})` })
+        .set({ bankConnectionId: connectionId, currency: a.currency, institutionName: sql`coalesce(${accounts.institutionName}, ${instName})`, subtype: sql`coalesce(${a.subtype ?? null}, ${accounts.subtype})` })
         .where(and(eq(accounts.id, rowId), eq(accounts.userId, userId)));
     } else {
       const [row] = await db
@@ -107,6 +107,7 @@ async function mapAccounts(userId: string, connectionId: string, list: BankAccou
           institutionName: instName,
           kind: a.kind,
           last4: a.last4,
+          subtype: a.subtype ?? null,
           label: a.name.slice(0, 80),
           currency: a.currency,
           bankConnectionId: connectionId,
@@ -114,7 +115,7 @@ async function mapAccounts(userId: string, connectionId: string, list: BankAccou
         })
         .onConflictDoUpdate({
           target: [accounts.userId, accounts.institution, accounts.kind, accounts.last4],
-          set: { bankConnectionId: connectionId, providerAccountId: a.id, currency: a.currency, institutionName: sql`coalesce(${accounts.institutionName}, excluded.institution_name)` },
+          set: { bankConnectionId: connectionId, providerAccountId: a.id, currency: a.currency, institutionName: sql`coalesce(${accounts.institutionName}, excluded.institution_name)`, subtype: sql`coalesce(excluded.subtype, ${accounts.subtype})` },
         })
         .returning({ id: accounts.id });
       rowId = row?.id;

@@ -132,6 +132,28 @@ export async function loadNetWorthInputs(userId: string): Promise<{ accounts: Ne
   };
 }
 
+/**
+ * Linked checking accounts (0010 subtype) counted in net worth, with a positive
+ * balance in the given currency: the input of the idle-cash tip (savings.ts).
+ */
+export async function loadCheckingBalances(userId: string, currency: string): Promise<Array<{ balance: number; asOf: string }>> {
+  const rows = await db
+    .select({ balance: accounts.balance, balanceAsOf: accounts.balanceAsOf })
+    .from(accounts)
+    .where(
+      and(
+        eq(accounts.userId, userId),
+        eq(accounts.kind, "bank"),
+        eq(accounts.subtype, "checking"),
+        eq(accounts.currency, currency),
+        eq(accounts.includeInNetWorth, true),
+        sql`${accounts.balance} > 0`,
+        sql`${accounts.balanceAsOf} IS NOT NULL`,
+      ),
+    );
+  return rows.map((r) => ({ balance: num(r.balance!), asOf: r.balanceAsOf!.toISOString() }));
+}
+
 export function netWorthItemView(i: typeof netWorthItems.$inferSelect): NetWorthItemInput {
   return { id: i.id, kind: i.kind, type: i.type, name: i.name, amount: num(i.amount), updatedAt: i.updatedAt.toISOString() };
 }

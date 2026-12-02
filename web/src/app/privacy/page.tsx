@@ -175,7 +175,8 @@ export default function PrivacyPage() {
         <UL>
           <li>
             Balances: for each linked account we store its latest balance, the time your bank calculated it, and when we last asked for a
-            fresh one. We use them for your net worth. Investment accounts you link are kept for their balance only (we don&apos;t import their
+            fresh one. We use them for your net worth, and the balance of a checking account (we keep the account type your bank reports,
+            such as checking or savings) for the savings suggestion about cash that could earn interest. Investment accounts you link are kept for their balance only (we don&apos;t import their
             trades). We ask the provider for fresh balances once a week, and when you press &ldquo;Refresh balances&rdquo; (at most once
             every 6 hours per account).
           </li>

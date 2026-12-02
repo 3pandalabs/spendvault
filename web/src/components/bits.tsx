@@ -49,6 +49,7 @@ export const ALERT_ICON: Record<AlertKind, { icon: typeof Zap; label: string; to
   warranty: { icon: ShieldCheck, label: "Warranty", tone: "bg-emerald-400/10 text-emerald-300" },
   refund_missing: { icon: Undo2, label: "Refund missing", tone: "bg-rose-400/10 text-rose-300" },
   trial_converted: { icon: Hourglass, label: "Trial turned paid", tone: "bg-violet-400/10 text-violet-300" },
+  annual_fee_due: { icon: CalendarClock, label: "Annual fee coming", tone: "bg-rose-400/10 text-rose-300" },
   statement_ready: { icon: FileWarning, label: "Statement ready", tone: "bg-sky-400/10 text-sky-300" },
 };
 

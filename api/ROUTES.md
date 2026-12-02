@@ -170,8 +170,9 @@ Sync (`bankSyncWorkflow`, id `bank-<connectionId>`; PROCESS_INLINE → in-proces
 
 ## Alerts (spikes)
 - `GET /alerts?includeDismissed=false&limit=50` → `{ items: Alert[] }`
-  `Alert = { id, kind: "category_spike"|"daily_spike"|"large_new_merchant"|"price_hike"|"fee"|"duplicate"|"new_subscription"|"over_budget"|"card_due"|"return_window"|"warranty"|"refund_missing"|"trial_converted"|"statement_ready", title, body, category: string|null, merchant: string|null, amount: number|null, baseline: number|null, periodStart: string|null, createdAt, dismissedAt: string|null }`
+  `Alert = { id, kind: "category_spike"|"daily_spike"|"large_new_merchant"|"price_hike"|"fee"|"duplicate"|"new_subscription"|"over_budget"|"card_due"|"return_window"|"warranty"|"refund_missing"|"trial_converted"|"statement_ready"|"annual_fee_due", title, body, category: string|null, merchant: string|null, amount: number|null, baseline: number|null, periodStart: string|null, createdAt, dismissedAt: string|null }`
   `new_subscription`: a subscription-like recurring charge whose first charge is ≤ 75 days old, or a first-ever `subscriptions` debit ≤ 35 days old, with ≥ 30 days of history before it (once per merchant). `over_budget`: a category (or the overall monthly budget) over budget in this or last month (once per category per month). `fee`: the month's fees by type (late, interest, foreign transaction, annual, cash advance, ATM, over-limit, overdraft/returned payment).
+  `annual_fee_due` (`insights/spikes.ts` `annualFeeDueAlerts`): an annual/membership fee (≥ $25 / ₹1,000) charged on an account whose one-year mark is 7–45 days away, with no newer annual fee on that account; dedupe `annual_fee_due:<account>:<expected YYYY-MM>`.
   `duplicate`: same merchant + amount on the same account within 2 days, not a recurring merchant, not alert-vs-statement (existing).
   Reminders (0003, `insights/cards.ts`, `receipts/returns.ts`, `insights/refunds.ts`, `insights/trials.ts`; the worker re-checks every user with something pending every 6 h, in their time zone):
   `card_due`: an unpaid card statement due in 2–5 days (stage 5) and again the day before/of (stage 1); dedupe `card_due:<account>:<dueDate>:<stage>`. Paid = card-payment credits on that card since the statement closed ≥ the minimum due (or the balance).
@@ -189,8 +190,9 @@ Sync (`bankSyncWorkflow`, id `bank-<connectionId>`; PROCESS_INLINE → in-proces
     subscriptions: Array<{ merchant, category, monthlyAmount, cadence: "monthly"|"yearly"|"weekly", lastChargedOn, occurrences, annualCost, priceChanged: boolean }>,
     fees: { totalLast12Months, items: Array<{ type: "late_fee"|"interest"|"forex"|"annual_fee"|"cash_advance"|"atm_fee"|"overlimit"|"overdraft"|"gst_on_fees"|"other", label, amount, count }> },
     duplicates: Array<{ merchant, amount, dates: string[], transactionIds: string[] }>,
-    tips: Array<{ id, kind: "subscription"|"fee"|"category"|"card"|"duplicate", title, body, monthlySaving: number }> }   // sorted by monthlySaving desc
+    tips: Array<{ id, kind: "subscription"|"fee"|"category"|"card"|"duplicate"|"idle_cash", title, body, monthlySaving: number }> }   // sorted by monthlySaving desc
   ```
+  `idle_cash` (USD only, at most one): linked accounts with `subtype = "checking"` (0010), counted in net worth, balance ≤ 14 days old. Spare = total − max(2 × average monthly spend over the last ≤ 3 complete months, $2,000), rounded down to $100; shown from $1,000. `monthlySaving` = spare × `IDLE_CASH_APY` (3.5%, an ASSUMED example rate the copy labels as such) / 12. No linked checking balance → no tip.
 
 ## Subscriptions
 - `GET /subscriptions` →

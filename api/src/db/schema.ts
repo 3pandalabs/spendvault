@@ -123,6 +123,8 @@ export const accounts = pgTable(
     balanceRefreshStatus: text("balance_refresh_status"),
     /** Last PAID refresh we asked the provider for (weekly sweep + manual button): the cost guard. */
     balanceRequestedAt: timestamp("balance_requested_at", { withTimezone: true }),
+    // 0010: the provider's sub-type for linked accounts ("checking", "savings", ...); null = unknown.
+    subtype: text("subtype"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("accounts_user_inst_kind_last4").on(t.userId, t.institution, t.kind, t.last4)],
@@ -261,6 +263,8 @@ export const ALERT_KINDS = [
   "trial_converted",
   // A bank's "your statement is ready" mail with no file (lib/ingest/store.ts).
   "statement_ready",
+  // A card's annual fee was charged about a year ago and is likely due again soon.
+  "annual_fee_due",
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 

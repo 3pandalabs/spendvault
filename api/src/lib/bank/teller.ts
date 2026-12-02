@@ -105,6 +105,7 @@ export function parseTellerAccount(raw: unknown): BankAccount | null {
     name: (a.name ?? "").trim() || (kind === "credit_card" ? "Credit card" : "Bank account"),
     kind,
     last4: (a.last_four ?? "").replace(/\D/g, "").slice(-4),
+    subtype: a.subtype?.trim().toLowerCase() || null,
     currency: (a.currency || "USD").toUpperCase(),
     open: (a.status ?? "open") === "open",
   };
