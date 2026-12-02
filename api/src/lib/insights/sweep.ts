@@ -17,7 +17,7 @@ import { refundAlerts } from "./refunds.js";
 import { trialAlerts } from "./trials.js";
 import { buildPeriodDigest, digestsDue, digestWorthSending, summarizePeriod, type Period } from "./periodDigest.js";
 import { returnWindowAlerts } from "../receipts/returns.js";
-import { loadCardDues, loadReturnAlertReceipts, syncRefundWatches, watchInput } from "../toolsDb.js";
+import { loadCardDues, loadReturnAlertReceipts, savingRulesOwedTotal, syncRefundWatches, watchInput } from "../toolsDb.js";
 import { hourIn, todayFor, userTimeZone } from "../userTime.js";
 
 const HOUR = 3_600_000;
@@ -180,10 +180,11 @@ async function sendOneDigest(u: { id: string; email: string; displayName: string
   const summary = summarizePeriod(txns, u.baseCurrency, p);
   if (!digestWorthSending(summary)) return 0;
   const inPeriod = and(eq(alerts.userId, u.id), sql`${alerts.createdAt} >= ${p.from}::date`, sql`${alerts.createdAt} < ${p.to}::date + 1`);
-  const [subs, dues, counted] = await Promise.all([
+  const [subs, dues, counted, rulesOwed] = await Promise.all([
     db.select({ merchant: alerts.merchant, amount: alerts.amount }).from(alerts).where(and(inPeriod, eq(alerts.kind, "new_subscription"))).limit(5),
     loadCardDues(u.id, today),
     db.select({ n: sql<number>`count(*)::int` }).from(alerts).where(inPeriod),
+    savingRulesOwedTotal(u.id, u.baseCurrency, today).catch(() => 0), // a nudge, never a reason to skip the summary
   ]);
   const mail = buildPeriodDigest(
     u.email,
@@ -195,8 +196,9 @@ async function sendOneDigest(u: { id: string; email: string; displayName: string
         .filter((d) => d.dueDate && (d.status === "due_soon" || d.status === "upcoming") && (d.daysUntilDue ?? 99) <= 14)
         .map((d) => ({ label: d.label, dueDate: d.dueDate!, amount: d.minimumDue ?? d.statementBalance })),
       alertCount: counted[0]?.n ?? 0,
+      rulesOwed,
     },
-    { app: `${env.WEB_ORIGIN}/dashboard`, settings: `${env.WEB_ORIGIN}/settings` },
+    { app: `${env.WEB_ORIGIN}/dashboard`, settings: `${env.WEB_ORIGIN}/settings`, goals: `${env.WEB_ORIGIN}/goals` },
   );
   const res = await sendMail([mail], (msg) => log("mailer", { userId: u.id, detail: msg.slice(0, 120) }));
   log("period digest", { userId: u.id, kind: p.kind, delivered: res.delivered, failed: res.failed, skipped: res.skipped });

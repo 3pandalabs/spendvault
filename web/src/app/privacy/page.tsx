@@ -116,6 +116,10 @@ export default function PrivacyPage() {
         </p>
         <H3>Savings goals (only if you add them)</H3>
         <p>Each goal&apos;s name, target amount and date, and the contributions you log. SpendVault doesn&apos;t move money.</p>
+        <p>
+          Saving rules you set (a merchant word or category, a minimum, an amount or percent, and which goal) are stored too. They only read
+          your transactions to keep a tally; they never move money or contact your bank.
+        </p>
         <H3>Ask SpendVault (only if you use it)</H3>
         <p>
           We record that you asked a question and how many AI tokens it used, so we can apply the daily limit and watch costs. We don&apos;t

@@ -7,6 +7,7 @@ import { EmptyState, ErrorText, Field, LoadError, PageHeader, Panel, Skeleton, S
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SavingRulesPanel } from "@/components/saving-rules";
 import { addContribution, createGoal, deleteContribution, deleteGoal, errorMessage, listGoals, updateGoal } from "@/lib/api";
 import { fmtDate, money, moneyExact } from "@/lib/format";
 import { useAction, useAsync } from "@/lib/hooks";
@@ -91,6 +92,7 @@ export default function GoalsPage() {
               onDeleted={() => goals.setData({ ...goals.data!, items: items.filter((x) => x.id !== g.id) })}
             />
           ))}
+          <SavingRulesPanel goals={items} onSettled={goals.reload} />
           {items.length ? <p className="text-xs text-fg-muted">Contributions are what you log here; SpendVault doesn&apos;t move money.</p> : null}
         </div>
       )}

@@ -2,14 +2,15 @@
 // inputs, refund watches, user splits. Imports db; the pure modules
 // (insights/cards, goals, refunds, receipts/returns, prices) never import this.
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { db } from "../db/index.js";
-import { accounts, goalContributions, receiptItems, receipts, refundWatches, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
+import { db, type DbOrTx } from "../db/index.js";
+import { accounts, goalContributions, receiptItems, receipts, refundWatches, savingRules, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
 import { cardDues, type CardDue, type CardStatementInput } from "./insights/cards.js";
 import { goalProgress } from "./insights/goals.js";
+import { computeSavingRules, STREAK_WINDOW_DAYS, type SavingRuleInput, type SavingRuleKind, type SettledContribution } from "./insights/savingRules.js";
 import { accountLabel, loadTxns } from "./insights/load.js";
 import { resolveRefunds, refundStatus, type RefundWatchInput } from "./insights/refunds.js";
-import { addDays } from "./insights/util.js";
-import { num, toNum } from "./money.js";
+import { addDays, round2 } from "./insights/util.js";
+import { num, toDbAmount, toNum } from "./money.js";
 import type { ReturnAlertReceipt } from "./receipts/returns.js";
 
 // ---------------------------------------------------------------- cards
@@ -87,8 +88,84 @@ export async function loadGoals(userId: string, today: string) {
       currency: g.currency,
       createdAt: g.createdAt.toISOString(),
       progress: goalProgress({ targetAmount: num(g.targetAmount), targetDate: g.targetDate, contributions: list }, today),
-      contributions: mine.slice(0, 50).map((c) => ({ id: c.id, amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, createdAt: c.createdAt.toISOString() })),
+      contributions: mine.slice(0, 50).map((c) => ({ id: c.id, amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, source: c.source === "rules" ? ("rules" as const) : null, createdAt: c.createdAt.toISOString() })),
     };
+  });
+}
+
+// ---------------------------------------------------------------- saving rules (0011)
+
+async function savingRuleInputs(exec: DbOrTx, userId: string) {
+  const rows = await exec.select().from(savingRules).where(eq(savingRules.userId, userId)).orderBy(asc(savingRules.createdAt));
+  const inputs: SavingRuleInput[] = rows.map((r) => ({
+    id: r.id,
+    goalId: r.goalId,
+    kind: r.kind as SavingRuleKind,
+    match: r.match,
+    category: r.category,
+    minAmount: toNum(r.minAmount),
+    amount: num(r.amount),
+    active: r.active,
+    startsOn: r.startsOn,
+  }));
+  return { rows, inputs };
+}
+
+async function settledContributions(exec: DbOrTx, userId: string): Promise<SettledContribution[]> {
+  const rows = await exec
+    .select({ goalId: goalContributions.goalId, amount: goalContributions.amount, contributedOn: goalContributions.contributedOn })
+    .from(goalContributions)
+    .where(and(eq(goalContributions.userId, userId), eq(goalContributions.source, "rules")));
+  return rows.map((c) => ({ goalId: c.goalId, amount: num(c.amount), contributedOn: c.contributedOn }));
+}
+
+/** Rows the rules + streak need: base currency, from the earliest rule start (or 90 days back) to today. */
+async function savingRuleTxns(userId: string, currency: string, today: string, inputs: readonly SavingRuleInput[]) {
+  const from = [addDays(today, -STREAK_WINDOW_DAYS), ...inputs.map((r) => r.startsOn)].sort()[0];
+  return loadTxns(userId, currency, from, today);
+}
+
+/** GET /saving-rules body: rules with stats, owed per goal, no-spend streak. Scoped to the caller. */
+export async function loadSavingRules(userId: string, currency: string, today: string) {
+  const [{ rows, inputs }, settled] = await Promise.all([savingRuleInputs(db, userId), settledContributions(db, userId)]);
+  const txns = await savingRuleTxns(userId, currency, today, inputs);
+  const out = computeSavingRules(inputs, txns, settled, currency, today);
+  return {
+    currency,
+    rules: inputs.map((r, i) => ({ ...r, createdAt: rows[i].createdAt.toISOString(), stats: out.stats.get(r.id)! })),
+    owedByGoal: out.owedByGoal,
+    streak: out.streak,
+  };
+}
+
+/** Total owed across goals (weekly/monthly digest line). */
+export async function savingRulesOwedTotal(userId: string, currency: string, today: string): Promise<number> {
+  const { inputs } = await savingRuleInputs(db, userId);
+  if (!inputs.length) return 0;
+  const r = await loadSavingRules(userId, currency, today);
+  return round2(r.owedByGoal.reduce((s, g) => s + g.owed, 0));
+}
+
+/**
+ * "I moved it": records the goal's owed amount as a contribution marked
+ * source = 'rules'. The goal row is locked so a double tap can't record it
+ * twice. Returns null when the goal isn't the caller's, 0 when nothing is owed.
+ */
+export async function settleSavingRules(userId: string, goalId: string, currency: string, today: string): Promise<number | null> {
+  const { inputs } = await savingRuleInputs(db, userId);
+  const txns = await savingRuleTxns(userId, currency, today, inputs);
+  return db.transaction(async (tx) => {
+    const [g] = await tx
+      .select({ id: savingsGoals.id })
+      .from(savingsGoals)
+      .where(and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId)))
+      .for("update");
+    if (!g) return null;
+    const [fresh, settled] = [await savingRuleInputs(tx, userId), await settledContributions(tx, userId)];
+    const owed = computeSavingRules(fresh.inputs, txns, settled, currency, today).owedByGoal.find((x) => x.goalId === goalId)?.owed ?? 0;
+    if (owed <= 0) return 0;
+    await tx.insert(goalContributions).values({ goalId, userId, amount: toDbAmount(owed), contributedOn: today, note: "From saving rules", source: "rules" });
+    return owed;
   });
 }
 
