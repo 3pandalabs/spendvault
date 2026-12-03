@@ -17,7 +17,9 @@ import {
   transactionSplits,
   transactions,
   users,
+  weatherDays,
 } from "../db/schema.js";
+import { WEATHER_CONDITIONS, type WeatherCondition, type WeatherDay } from "./insights/weather.js";
 import { detectMoves, type DetectedMove, type GoalAccountInput } from "./insights/detectedMoves.js";
 import { cardDues, type CardDue, type CardStatementInput } from "./insights/cards.js";
 import { GOAL_TEMPLATES, goalProgress, weeklyPace, type GoalTemplate } from "./insights/goals.js";
@@ -183,8 +185,27 @@ async function savingRuleInputs(exec: DbOrTx, userId: string) {
     reverse: r.reverse,
     baseline: toNum(r.baseline),
     maxPerDay: r.kind === "habit" ? (r.maxPerDay ?? 1) : null,
+    condition: r.kind === "weather" && (WEATHER_CONDITIONS as readonly string[]).includes(r.condition ?? "") ? (r.condition as WeatherCondition) : null,
+    threshold: r.kind === "weather" ? toNum(r.threshold) : null,
   }));
   return { rows, inputs };
+}
+
+/**
+ * 0016: recorded weather days at the caller's CURRENT place (users.weather_lat/lon),
+ * from the earliest weather rule's start. [] without a weather rule or a place.
+ */
+async function userWeatherDays(exec: DbOrTx, userId: string, inputs: readonly SavingRuleInput[]): Promise<WeatherDay[]> {
+  const since = inputs.filter((r) => r.kind === "weather").map((r) => r.startsOn).sort()[0];
+  if (!since) return [];
+  const [u] = await exec.select({ lat: users.weatherLat, lon: users.weatherLon }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!u || u.lat === null || u.lon === null) return [];
+  const rows = await exec
+    .select()
+    .from(weatherDays)
+    .where(and(eq(weatherDays.lat2, u.lat), eq(weatherDays.lon2, u.lon), sql`${weatherDays.date} >= ${since}::date`))
+    .orderBy(asc(weatherDays.date));
+  return rows.map((d) => ({ date: d.date, precipMm: toNum(d.precipMm), snowMm: toNum(d.snowMm), tmaxC: toNum(d.tmaxC), tminC: toNum(d.tminC), conditions: d.conditions ?? null }));
 }
 
 /** 0014: the caller's habit logs (every rule). */
@@ -259,8 +280,8 @@ async function savingRuleTxns(userId: string, currency: string, today: string, i
 /** GET /saving-rules body: rules with stats, owed per goal, no-spend streak (+ freezes). Scoped to the caller. */
 export async function loadSavingRules(userId: string, currency: string, today: string) {
   const [{ rows, inputs }, settled, freezes, logs] = await Promise.all([savingRuleInputs(db, userId), settledContributions(db, userId), streakFreezeState(db, userId, today), habitLogs(db, userId)]);
-  const txns = await savingRuleTxns(userId, currency, today, inputs);
-  const out = computeSavingRules(inputs, txns, settled, currency, today, freezes.frozenWeeks, logs);
+  const [txns, weather] = await Promise.all([savingRuleTxns(userId, currency, today, inputs), userWeatherDays(db, userId, inputs)]);
+  const out = computeSavingRules(inputs, txns, settled, currency, today, freezes.frozenWeeks, logs, weather);
   return {
     currency,
     rules: inputs.map((r, i) => ({ ...r, createdAt: rows[i].createdAt.toISOString(), stats: out.stats.get(r.id)! })),
@@ -275,8 +296,8 @@ export async function loadSavingRuleHits(userId: string, currency: string, today
   const end = to < today ? to : today;
   if (!inputs.length || from > end) return { currency, from, to, items: [] };
   // Same rows as the stats: spend_less baselines and subscription detection look before `from`.
-  const [txns, logs] = await Promise.all([savingRuleTxns(userId, currency, today, inputs), habitLogs(db, userId)]);
-  return { currency, from, to, items: ruleHits(inputs, txns, currency, today, logs).filter((h) => h.postedOn >= from && h.postedOn <= end) };
+  const [txns, logs, weather] = await Promise.all([savingRuleTxns(userId, currency, today, inputs), habitLogs(db, userId), userWeatherDays(db, userId, inputs)]);
+  return { currency, from, to, items: ruleHits(inputs, txns, currency, today, logs, weather).filter((h) => h.postedOn >= from && h.postedOn <= end) };
 }
 
 /** This week's (Monday..today) total across the rules: the PennyVault nudge amount. */
@@ -310,8 +331,9 @@ export async function settleSavingRules(userId: string, goalId: string, currency
       .where(and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId)))
       .for("update");
     if (!g) return null;
-    const [fresh, settled, logs] = [await savingRuleInputs(tx, userId), await settledContributions(tx, userId), await habitLogs(tx, userId)];
-    const owed = computeSavingRules(fresh.inputs, txns, settled, currency, today, [], logs).owedByGoal.find((x) => x.goalId === goalId)?.owed ?? 0;
+    const fresh = await savingRuleInputs(tx, userId);
+    const [settled, logs, weather] = [await settledContributions(tx, userId), await habitLogs(tx, userId), await userWeatherDays(tx, userId, fresh.inputs)];
+    const owed = computeSavingRules(fresh.inputs, txns, settled, currency, today, [], logs, weather).owedByGoal.find((x) => x.goalId === goalId)?.owed ?? 0;
     if (owed <= 0) return 0;
     await tx.insert(goalContributions).values({ goalId, userId, amount: toDbAmount(owed), contributedOn: today, note: "From saving rules", source: "rules" });
     return owed;

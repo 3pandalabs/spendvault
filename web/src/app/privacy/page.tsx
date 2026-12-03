@@ -133,6 +133,13 @@ export default function PrivacyPage() {
           confirm or dismiss one, we store that choice, the amount and which transactions it was, and a confirmed one becomes a goal
           contribution. Nothing is recorded unless you confirm, and we never start, move or hold money.
         </p>
+        <p>
+          Weather rules (US only, only if you set one up): we store the place you choose for them, as the city name you enter and its
+          location rounded to about 1 km (2 decimal places), plus the rule&apos;s condition and temperature. Once a day our server asks the
+          US National Weather Service for the previous day&apos;s observations near that rounded location and keeps the day&apos;s summary
+          (rain, snow, high and low) in a table shared by everyone at the same rounded location, with no user attached. The Weather Service
+          gets only the rounded coordinates, never your name, email, account or anything about you. You can clear the place at any time; deleting your account deletes it.
+        </p>
         <H3>Ask SpendVault (only if you use it)</H3>
         <p>
           We record that you asked a question and how many AI tokens it used, so we can apply the daily limit and watch costs. We don&apos;t
@@ -250,7 +257,10 @@ export default function PrivacyPage() {
           <li>Online or net banking, card or UPI login credentials, OTPs or PINs (with a bank connection, those go to Stripe or Teller and your bank, not us).</li>
           <li>Full card numbers (we keep only the last 4 digits printed on the statement).</li>
           <li>The rest of your inbox. Gmail forwards only emails that match the filter you create, and you can delete the filter at any time.</li>
-          <li>Contacts, location or device data from your phone, or any photo other than the receipts you choose to take, upload or share.</li>
+          <li>
+            Contacts, location or device data from your phone, or any photo other than the receipts you choose to take, upload or share. (The
+            place for a weather rule is only what you choose to enter.)
+          </li>
         </UL>
       </Section>
 
@@ -341,6 +351,10 @@ export default function PrivacyPage() {
           <li>
             <strong>Meta Platforms, Inc.</strong> (WhatsApp Business Platform): only if you link WhatsApp. Messages and files you send to our
             WhatsApp number pass through Meta.
+          </li>
+          <li>
+            <strong>US National Weather Service</strong> (NOAA, USA): only if you set up a weather rule. It receives the rounded location
+            (about 1 km) of the place you chose, with no information about you, and returns public weather observations.
           </li>
           <li>
             <strong>Google LLC</strong> (USA, Gmail): sends our emails (alerts, reminders, summaries and password resets).{" "}

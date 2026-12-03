@@ -20,6 +20,9 @@
 //   cancelled_subscription: a detected subscription's monthly amount, once a
 //     month after its expected charge didn't come.
 //   habit (0014): `amount` per "I did it" log (logs passed in; hitId = `${ruleId}:${logId}`).
+//   weather (0016): `amount` per recorded weather day at the user's place that meets
+//     `condition` (rain/snow/temp_above/temp_below, threshold °F), dated before today
+//     (days passed in, like logs; the day test is insights/weather.ts `weatherDayHits`).
 // Limits per base currency: RULE_LIMITS (one table; INR scaled, round-up 10/50/100).
 // Only rows in `currency` (the user's base currency), not superseded, posted
 // on/after the rule's startsOn and on/before today count.
@@ -31,6 +34,7 @@
 // as discretionary-free.
 
 import { detectRecurring, type Recurring } from "./recurring.js";
+import { weatherDayHits, type WeatherCondition, type WeatherDay } from "./weather.js";
 import {
   addDays,
   addMonths,
@@ -60,6 +64,7 @@ export const SAVING_RULE_KINDS = [
   "cancelled_subscription",
   "refund",
   "habit",
+  "weather",
 ] as const;
 export type SavingRuleKind = (typeof SAVING_RULE_KINDS)[number];
 /** Kinds whose hits are transactions; the rest are synthetic (transactionId null). */
@@ -78,13 +83,14 @@ export type RuleLimits = {
   subscriptionMax: number;
   challengeStepMax: number;
   habitMax: number;
+  weatherMax: number;
   baselineMax: number;
   paydayDefaultMin: number;
   roundTo: readonly number[];
 };
 export const RULE_LIMITS: Readonly<Record<"USD" | "INR", RuleLimits>> = {
-  USD: { perPurchaseMax: 10_000, scheduleMax: 10_000, subscriptionMax: 10_000, challengeStepMax: 100, habitMax: 100, baselineMax: 1_000_000, paydayDefaultMin: 200, roundTo: [1, 2, 5] },
-  INR: { perPurchaseMax: 500_000, scheduleMax: 500_000, subscriptionMax: 500_000, challengeStepMax: 5_000, habitMax: 5_000, baselineMax: 50_000_000, paydayDefaultMin: 10_000, roundTo: [10, 50, 100] },
+  USD: { perPurchaseMax: 10_000, scheduleMax: 10_000, subscriptionMax: 10_000, challengeStepMax: 100, habitMax: 100, weatherMax: 100, baselineMax: 1_000_000, paydayDefaultMin: 200, roundTo: [1, 2, 5] },
+  INR: { perPurchaseMax: 500_000, scheduleMax: 500_000, subscriptionMax: 500_000, challengeStepMax: 5_000, habitMax: 5_000, weatherMax: 5_000, baselineMax: 50_000_000, paydayDefaultMin: 10_000, roundTo: [10, 50, 100] },
 };
 export const ruleLimits = (currency: string | null | undefined): RuleLimits => (currency === "INR" ? RULE_LIMITS.INR : RULE_LIMITS.USD);
 
@@ -127,6 +133,9 @@ export type SavingRuleInput = {
   baseline?: number | null;
   // 0014 (habit only)
   maxPerDay?: number | null;
+  // 0016 (weather only)
+  condition?: WeatherCondition | null;
+  threshold?: number | null;
 };
 
 /** 0014: one "I did it" tap on a habit rule (saving_rule_logs). */
@@ -324,8 +333,16 @@ export function cancelledSubscriptionDates(rule: SavingRuleInput, recurring: rea
  * the stats and owed amounts are sums of these, and PennyVault reads them (no copy of
  * the logic). Newest first, then transaction/hit id, then rule order.
  * `logs` = the habit rules' "I did it" logs (0014; loaded by the caller, any rule's).
+ * `weather` = recorded days at the user's weather place (0016; no row = no hit).
  */
-export function ruleHits(rules: readonly SavingRuleInput[], txns: readonly Txn[], currency: string, today: string, logs: readonly HabitLog[] = []): RuleHit[] {
+export function ruleHits(
+  rules: readonly SavingRuleInput[],
+  txns: readonly Txn[],
+  currency: string,
+  today: string,
+  logs: readonly HabitLog[] = [],
+  weather: readonly WeatherDay[] = [],
+): RuleHit[] {
   const rows = usable(txns, currency).filter((t) => t.postedOn <= today);
   const income = new Set(incomeTxns(rows).map((t) => t.id));
   const needsRefunds = rules.some((r) => r.kind === "refund");
@@ -356,6 +373,15 @@ export function ruleHits(rules: readonly SavingRuleInput[], txns: readonly Txn[]
       for (const d of cancelledSubscriptionDates(r, recurring, today)) synth(r, d, r.amount);
     } else if (r.kind === "habit") {
       for (const l of logs) if (l.ruleId === r.id) synth(r, l.loggedOn, r.amount, `${r.id}:${l.id}`);
+    } else if (r.kind === "weather") {
+      if (!r.condition) continue;
+      const seen = new Set<string>();
+      for (const d of weather) {
+        // ≤ today − 1: a day is complete (and recorded) only after it ends.
+        if (d.date >= today || seen.has(d.date) || !weatherDayHits(r.condition, r.threshold ?? null, d)) continue;
+        seen.add(d.date);
+        synth(r, d.date, r.amount);
+      }
     }
   }
   const order = new Map(rules.map((r, i) => [r.id, i]));
@@ -373,11 +399,12 @@ export function computeSavingRules(
   today: string,
   frozenWeeks: readonly string[] = [],
   logs: readonly HabitLog[] = [],
+  weather: readonly WeatherDay[] = [],
 ): SavingRulesResult {
   const monday = weekStart(today);
   const stats = new Map<string, RuleStats>();
   for (const r of rules) stats.set(r.id, { hitsThisWeek: 0, earnedThisWeek: 0, hits: 0, earned: 0 });
-  for (const h of ruleHits(rules, txns, currency, today, logs)) {
+  for (const h of ruleHits(rules, txns, currency, today, logs, weather)) {
     const s = stats.get(h.ruleId)!;
     s.hits += 1;
     s.earned += h.amount;
