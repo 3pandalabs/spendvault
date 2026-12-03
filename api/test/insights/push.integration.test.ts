@@ -51,7 +51,7 @@ import { authPlugin } from "../../src/auth/plugin.js";
 import { signAccessToken } from "../../src/auth/jwt.js";
 import { env } from "../../src/env.js";
 import { DomainError } from "../../src/lib/errors.js";
-import { sendPennyPushes } from "../../src/lib/push/db.js";
+import { resetTestPushBudget, sendPennyPushes } from "../../src/lib/push/db.js";
 import { meRoutes } from "../../src/routes/me.js";
 import { pushRoutes } from "../../src/routes/push.js";
 
@@ -196,6 +196,32 @@ describe("web push sends", () => {
     expect(pushed.slice(before).map((p) => p.endpoint)).toEqual(["https://updates.push.services.mozilla.com/wpush/v2/sam"]);
   });
 
+  it("POST /push/test: caller's subscriptions only, 410 deleted, 400 with none, 3 per hour", async () => {
+    resetTestPushBudget();
+    const tess = await makeUser("tess-push@example.com", null);
+    const test = (who: { auth: Record<string, string> }) => app.inject({ method: "POST", url: "/push/test", headers: who.auth });
+    expect((await app.inject({ method: "POST", url: "/push/test" })).statusCode).toBe(401);
+    const none = await test(tess);
+    expect(none.statusCode).toBe(400);
+    expect(none.json().error).toBe("no_subscriptions");
+    expect((await subscribe(tess, "https://fcm.googleapis.com/fcm/send/tess-a")).statusCode).toBe(201);
+    expect((await subscribe(tess, "https://fcm.googleapis.com/fcm/send/gone-tess")).statusCode).toBe(201);
+    const before = pushed.length;
+    const res = await test(tess);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ sent: 1 });
+    // Only tess's endpoints; the 410 one is deleted.
+    expect(pushed.slice(before).map((p) => p.endpoint).sort()).toEqual(["https://fcm.googleapis.com/fcm/send/gone-tess", "https://fcm.googleapis.com/fcm/send/tess-a"]);
+    expect((await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, tess.id))).map((r) => r.endpoint)).toEqual(["https://fcm.googleapis.com/fcm/send/tess-a"]);
+    expect(pushed[pushed.length - 1].headers["Content-Encoding"]).toBe("aes128gcm");
+    expect((await test(tess)).json()).toEqual({ sent: 1 });
+    expect((await test(tess)).statusCode).toBe(200);
+    const over = await test(tess);
+    expect(over.statusCode).toBe(429);
+    expect(over.json().error).toBe("push_test_limit");
+    expect((await test(pat)).statusCode).toBe(200); // per user
+  });
+
   it("no VAPID keys → routes 404 and nothing is sent", async () => {
     const saved = env.VAPID_PUBLIC_KEY;
     env.VAPID_PUBLIC_KEY = "";
@@ -203,6 +229,7 @@ describe("web push sends", () => {
       expect((await app.inject({ method: "GET", url: "/push/vapid-public-key" })).statusCode).toBe(404);
       expect((await subscribe(pat, "https://fcm.googleapis.com/fcm/send/pat2")).statusCode).toBe(404);
       expect((await app.inject({ method: "DELETE", url: "/push/subscriptions", headers: pat.auth, payload: { endpoint: "https://fcm.googleapis.com/fcm/send/pat" } })).statusCode).toBe(404);
+      expect((await app.inject({ method: "POST", url: "/push/test", headers: pat.auth })).statusCode).toBe(404);
       expect((await app.inject({ method: "GET", url: "/me", headers: pat.auth })).json().features.push).toBe(false);
       expect(await sendPennyPushes(new Date("2026-12-13T23:00:00Z"))).toBe(0);
     } finally {

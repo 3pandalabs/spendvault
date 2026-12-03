@@ -11,6 +11,7 @@ import { sendMail } from "../mailer.js";
 import { loadGoals, loadNoSpendDays, loadSavingRuleHits } from "../toolsDb.js";
 import { todayFor } from "../userTime.js";
 import {
+  CHALLENGE_JOIN_URL,
   CHALLENGE_MAX_OWNED,
   challengeInviteMail,
   challengeProgress,
@@ -26,6 +27,9 @@ type MemberRow = typeof challengeMembers.$inferSelect;
 type UserBits = { id: string; email: string; displayName: string; baseCurrency: string; timezone: string | null };
 
 const DAY_MS = 24 * 3_600_000;
+
+/** The copyable join link for a raw token (the same link the invite email carries). */
+export const joinUrlFor = (token: string) => `${CHALLENGE_JOIN_URL}?t=${encodeURIComponent(token)}`;
 
 // In-process invite budget: ≤ 20 invite emails per user per rolling 24 h.
 const inviteLog = new Map<string, number[]>();
@@ -78,8 +82,12 @@ async function memberValue(c: ChallengeRow, m: MemberRow, u: UserBits): Promise<
   return 0;
 }
 
-/** The `Challenge` shape (ROUTES.md) for `viewerId`, who must be a joined member. */
-async function challengeView(c: ChallengeRow, viewerId: string) {
+/**
+ * The `Challenge` shape (ROUTES.md) for `viewerId`, who must be a joined member.
+ * `joinUrls` (member row id → link) is passed only right after create: tokens are
+ * stored hashed, so every later read has `joinUrl: null`.
+ */
+async function challengeView(c: ChallengeRow, viewerId: string, joinUrls?: ReadonlyMap<string, string>) {
   const rows = await db.select().from(challengeMembers).where(eq(challengeMembers.challengeId, c.id)).orderBy(challengeMembers.createdAt);
   const joined = rows.filter((r) => r.status === "joined" && r.userId);
   const invited = rows.filter((r) => r.status === "invited");
@@ -105,7 +113,7 @@ async function challengeView(c: ChallengeRow, viewerId: string) {
     status: challengeStatus(c.startsOn, c.endsOn, viewer ? todayFor(viewer) : todayFor({})),
     members,
     invitedCount: invited.length,
-    invites: isOwner ? invited.map((r) => ({ memberId: r.id, email: r.invitedEmail ?? "" })) : null,
+    invites: isOwner ? invited.map((r) => ({ memberId: r.id, email: r.invitedEmail ?? "", joinUrl: joinUrls?.get(r.id) ?? null })) : null,
     createdAt: c.createdAt.toISOString(),
   };
 }
@@ -157,17 +165,28 @@ export async function createChallenge(userId: string, b: CreateChallenge, log: (
   if (!takeInviteBudget(userId, emails.length)) throw new DomainError("RATE_LIMITED", "invite_limit_reached");
 
   const invites = emails.map((email) => ({ email, token: randomToken(32) }));
-  const c = await db.transaction(async (tx) => {
+  const { c, rows } = await db.transaction(async (tx) => {
     const [c] = await tx.insert(challenges).values({ ownerId: userId, name: b.name, kind: b.kind, target: b.target, startsOn, endsOn: b.endsOn }).returning();
     await tx.insert(challengeMembers).values({ challengeId: c.id, userId, status: "joined", goalId, joinedAt: new Date() });
-    if (invites.length) await tx.insert(challengeMembers).values(invites.map((i) => ({ challengeId: c.id, status: "invited", invitedEmail: i.email, tokenHash: sha256Hex(i.token) })));
-    return c;
+    const rows = invites.length
+      ? await tx
+          .insert(challengeMembers)
+          .values(invites.map((i) => ({ challengeId: c.id, status: "invited", invitedEmail: i.email, tokenHash: sha256Hex(i.token) })))
+          .returning({ id: challengeMembers.id, tokenHash: challengeMembers.tokenHash })
+      : [];
+    return { c, rows };
   });
+  const tokenByHash = new Map(invites.map((i) => [sha256Hex(i.token), i.token]));
+  const joinUrls = new Map<string, string>();
+  for (const r of rows) {
+    const t = r.tokenHash ? tokenByHash.get(r.tokenHash) : undefined;
+    if (t) joinUrls.set(r.id, joinUrlFor(t));
+  }
   if (invites.length) {
     const res = await sendMail(invites.map((i) => challengeInviteMail(i.email, me.displayName, { kind: b.kind, startsOn, endsOn: b.endsOn }, i.token)), log);
     log(`challenge ${c.id} invites delivered=${res.delivered} failed=${res.failed} skipped=${res.skipped}`);
   }
-  return challengeView(c, userId);
+  return challengeView(c, userId, joinUrls);
 }
 
 export async function joinChallenge(userId: string, token: string, goalId: string | undefined) {
@@ -195,6 +214,64 @@ export async function joinChallenge(userId: string, token: string, goalId: strin
     .returning({ id: challengeMembers.id });
   if (!upd.length) throw invalid("invalid_or_expired_token");
   return challengeView(row.c, userId);
+}
+
+/**
+ * Owner only: gives a pending invite a NEW token and returns its link once (the
+ * old link, emailed one included, stops working). No email. Anything else → 404.
+ */
+export async function rotateInviteLink(userId: string, challengeId: string, memberId: string): Promise<{ memberId: string; joinUrl: string }> {
+  const [row] = await db
+    .select({ c: challenges, m: challengeMembers })
+    .from(challengeMembers)
+    .innerJoin(challenges, eq(challenges.id, challengeMembers.challengeId))
+    .where(and(eq(challengeMembers.id, memberId), eq(challengeMembers.challengeId, challengeId), eq(challenges.ownerId, userId), eq(challengeMembers.status, "invited")))
+    .limit(1);
+  if (!row) throw notFound();
+  const me = (await userBits([userId])).get(userId);
+  if (!me) throw notFound();
+  if (todayFor(me) > row.c.endsOn) throw invalid("challenge_ended");
+  const token = randomToken(32);
+  const upd = await db
+    .update(challengeMembers)
+    .set({ tokenHash: sha256Hex(token) })
+    .where(and(eq(challengeMembers.id, row.m.id), eq(challengeMembers.status, "invited")))
+    .returning({ id: challengeMembers.id });
+  if (!upd.length) throw notFound();
+  return { memberId: row.m.id, joinUrl: joinUrlFor(token) };
+}
+
+/**
+ * What a join link is for, shown before the explicit Join. Same checks as join
+ * (pending, not ended, the caller's email is the invited one) but EVERY failure
+ * is a 404 so a token can't be probed. Only the owner's display name leaves.
+ */
+export async function previewChallenge(userId: string, token: string) {
+  const [row] = await db
+    .select({ c: challenges, m: challengeMembers })
+    .from(challengeMembers)
+    .innerJoin(challenges, eq(challenges.id, challengeMembers.challengeId))
+    .where(and(eq(challengeMembers.tokenHash, sha256Hex(token)), eq(challengeMembers.status, "invited")))
+    .limit(1);
+  if (!row) throw notFound();
+  const people = await userBits([userId, row.c.ownerId]);
+  const me = people.get(userId);
+  const owner = people.get(row.c.ownerId);
+  if (!me || !owner || todayFor(me) > row.c.endsOn) throw notFound();
+  if (normalizeEmail(row.m.invitedEmail ?? "") !== normalizeEmail(me.email)) throw notFound();
+  const [count] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(challengeMembers)
+    .where(and(eq(challengeMembers.challengeId, row.c.id), eq(challengeMembers.status, "joined")));
+  return {
+    name: row.c.name,
+    kind: row.c.kind as ChallengeKind,
+    target: row.c.target,
+    startsOn: row.c.startsOn,
+    endsOn: row.c.endsOn,
+    ownerDisplayName: owner.displayName,
+    memberCount: count?.n ?? 0,
+  };
 }
 
 /** Leave: deletes the caller's member row (their progress is gone). The owner deletes instead. */

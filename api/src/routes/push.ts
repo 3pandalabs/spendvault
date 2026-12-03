@@ -4,8 +4,9 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { requireAuth } from "../auth/plugin.js";
-import { invalid, notFound } from "../lib/errors.js";
-import { deleteSubscription, saveSubscription, vapidConfig } from "../lib/push/db.js";
+import { DomainError, invalid, notFound } from "../lib/errors.js";
+import { TEST_PUSH_PAYLOAD } from "../lib/push/copy.js";
+import { countSubscriptions, deleteSubscription, pushToUser, saveSubscription, takeTestPushBudget, vapidConfig } from "../lib/push/db.js";
 import { validEndpoint, validSubscriptionKeys } from "../lib/push/webPush.js";
 
 const needPush = async (_req: unknown, reply: FastifyReply) => {
@@ -39,6 +40,15 @@ export async function pushRoutes(fastify: FastifyInstance) {
       return reply.code(201).send({ ok: true });
     },
   );
+
+  // One fixed test notification to each of the caller's own subscriptions.
+  app.post("/push/test", { preHandler: [needPush, requireAuth] }, async (req) => {
+    if ((await countSubscriptions(req.userId!)) === 0) throw invalid("no_subscriptions");
+    if (!takeTestPushBudget(req.userId!)) throw new DomainError("RATE_LIMITED", "push_test_limit");
+    const { sent } = await pushToUser(req.userId!, TEST_PUSH_PAYLOAD);
+    req.log.info({ userId: req.userId, sent }, "push test");
+    return { sent };
+  });
 
   app.delete(
     "/push/subscriptions",

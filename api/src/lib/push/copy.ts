@@ -28,6 +28,9 @@ export function streakPushPayload(days: number): PushPayload {
   };
 }
 
+/** `POST /push/test`: fixed copy, no data. */
+export const TEST_PUSH_PAYLOAD: PushPayload = { title: "PennyVault test", body: "Notifications are working.", url: PENNYVAULT_APP_URL, tag: "test" };
+
 /** Streak ≥ 3 and no discretionary spend dated today yet (today can still keep it going). */
 export function streakAtRisk(current: number, txns: readonly Txn[], currency: string, today: string): boolean {
   if (current < STREAK_PUSH_MIN_DAYS) return false;

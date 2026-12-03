@@ -129,6 +129,11 @@ describe("friend challenges", () => {
     expect(c.members).toHaveLength(1);
     expect(c.invites.map((i: { email: string }) => i.email).sort()).toEqual(["ben-ch@example.com", "dee-ch@example.com"]);
     expect(sent.map((m) => m.to).sort()).toEqual(["ben-ch@example.com", "dee-ch@example.com"]);
+    // The create response carries each pending invite's copyable link (the emailed one).
+    for (const i of c.invites as Array<{ email: string; joinUrl: string }>) {
+      const mail = sent.find((m) => m.to === i.email)!;
+      expect(i.joinUrl).toBe(`https://pennyvault.3pandalabs.com/challenges/join?t=${encodeURIComponent(tokenOf(mail))}`);
+    }
     for (const m of sent) {
       expect(m.text).toContain("https://pennyvault.3pandalabs.com/challenges/join?t=");
       expect(m.text).toContain("Ana");
@@ -146,6 +151,45 @@ describe("friend challenges", () => {
     expect(res.json()).toMatchObject({ id: noSpend, isOwner: false, invites: null, invitedCount: 1 });
     expect(res.json().members.map((m: { displayName: string }) => m.displayName).sort()).toEqual(["Ana", "Ben"]);
     expect((await app.inject({ method: "POST", url: "/challenges/join", headers: ben.auth, payload: { token: tokenOf(benMail) } })).statusCode).toBe(400); // used
+  });
+
+  it("invite links: owner only, null after create, rotate gives a new working link", async () => {
+    const owner = (await app.inject({ method: "GET", url: `/challenges/${noSpend}`, headers: ana.auth })).json();
+    expect(owner.invites).toHaveLength(1);
+    const dee = owner.invites[0] as { memberId: string; email: string; joinUrl: string | null };
+    expect(dee).toMatchObject({ email: "dee-ch@example.com", joinUrl: null }); // tokens are stored hashed
+    const memberRes = await app.inject({ method: "GET", url: `/challenges/${noSpend}`, headers: ben.auth });
+    expect(memberRes.json().invites).toBeNull();
+    expect(memberRes.body).not.toContain("join?t=");
+
+    const link = (who: { auth: Record<string, string> }, memberId: string) =>
+      app.inject({ method: "POST", url: `/challenges/${noSpend}/invites/${memberId}/link`, headers: who.auth });
+    expect((await link(ben, dee.memberId)).statusCode).toBe(404); // member, not owner
+    expect((await link(cy, dee.memberId)).statusCode).toBe(404);
+    const benRow = owner.members.find((m: { displayName: string }) => m.displayName === "Ben").memberId;
+    expect((await link(ana, benRow)).statusCode).toBe(404); // already joined, not a pending invite
+    const res = await link(ana, dee.memberId);
+    expect(res.statusCode).toBe(200);
+    const { joinUrl, memberId } = res.json();
+    expect(memberId).toBe(dee.memberId);
+    expect(joinUrl.startsWith("https://pennyvault.3pandalabs.com/challenges/join?t=")).toBe(true);
+    const fresh = decodeURIComponent(joinUrl.split("?t=")[1]);
+    const emailed = tokenOf(sent.find((m) => m.to === "dee-ch@example.com")!);
+    expect(fresh).not.toBe(emailed);
+
+    const deeUser = await makeUser("dee-ch@example.com", "Dee");
+    const preview = (who: { auth: Record<string, string> }, t: string) =>
+      app.inject({ method: "GET", url: `/challenges/preview?t=${encodeURIComponent(t)}`, headers: who.auth });
+    expect((await preview(deeUser, emailed)).statusCode).toBe(404); // rotated away
+    const ok = await preview(deeUser, fresh);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ name: "December no-spend", kind: "no_spend_days", target: 5, startsOn: today, endsOn: addDays(today, 20), ownerDisplayName: "Ana", memberCount: 2 });
+    expect(ok.body).not.toContain("Ben");
+    expect(ok.body).not.toMatch(/percent|[$₹]/);
+    expect((await preview(cy, fresh)).statusCode).toBe(404); // wrong email: same answer as a bad token
+    expect((await preview(deeUser, "not-a-real-token-at-all")).statusCode).toBe(404);
+    expect((await preview(deeUser, "x")).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: `/challenges/preview?t=${encodeURIComponent(fresh)}` })).statusCode).toBe(401);
   });
 
   it("non-members get 404 everywhere", async () => {
