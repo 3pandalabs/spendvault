@@ -1,6 +1,6 @@
 // Savings goals: progress and "monthly needed". Pure.
 
-import { addMonths, daysBetween, monthOf, round2 } from "./util.js";
+import { addDays, addMonths, daysBetween, monthOf, round2 } from "./util.js";
 
 export type GoalInput = { targetAmount: number; targetDate: string | null; contributions: ReadonlyArray<{ amount: number; contributedOn: string }> };
 
@@ -28,6 +28,32 @@ export function monthsUntil(today: string, target: string): number {
   let n = 1;
   for (let m = a; m < b; m = addMonths(m, 1)) n++;
   return n;
+}
+
+export const GOAL_TEMPLATES = ["emergency", "vacation", "holidays", "car", "home", "other"] as const;
+export type GoalTemplate = (typeof GOAL_TEMPLATES)[number];
+/** Weeks of contributions the weekly pace looks back over. */
+export const PACE_WEEKS = 8;
+
+export type WeeklyPace = { perWeekNeeded: number | null; onTrack: boolean | null };
+
+/**
+ * 0013. weeksLeft = ceil((days from today to targetDate, both included) / 7);
+ * perWeekNeeded = remaining / weeksLeft (null: no date, done, or date passed).
+ * onTrack = contributions of the last 56 days / 8 ≥ perWeekNeeded; true when done,
+ * false when the date passed unfinished, null without a date.
+ */
+export function weeklyPace(g: GoalInput, today: string): WeeklyPace {
+  const saved = g.contributions.reduce((s, c) => s + c.amount, 0);
+  const remaining = round2(Math.max(0, g.targetAmount - saved));
+  if (remaining <= 0) return { perWeekNeeded: null, onTrack: true };
+  if (!g.targetDate) return { perWeekNeeded: null, onTrack: null };
+  if (g.targetDate < today) return { perWeekNeeded: null, onTrack: false };
+  const weeksLeft = Math.ceil((daysBetween(today, g.targetDate) + 1) / 7);
+  const perWeekNeeded = round2(remaining / weeksLeft);
+  const since = addDays(today, -(PACE_WEEKS * 7 - 1));
+  const recent = g.contributions.filter((c) => c.contributedOn >= since && c.contributedOn <= today).reduce((s, c) => s + c.amount, 0);
+  return { perWeekNeeded, onTrack: recent / PACE_WEEKS + 0.005 >= perWeekNeeded };
 }
 
 export function goalProgress(g: GoalInput, today: string): GoalProgress {

@@ -20,7 +20,19 @@ const SPEND_CATEGORIES = CATEGORY_KEYS.filter((k) => !NON_SPEND.has(k));
 
 const plural = (n: number, one: string, many = `${one}s`) => `${fmtCount(n)} ${n === 1 ? one : many}`;
 
+/** Kinds made in PennyVault (0013): a short label here, no editor. */
+const OTHER_KIND_LABEL: Record<string, string> = {
+  schedule: "Fixed amount on a schedule",
+  round_up: "Round-ups on every purchase",
+  challenge_52: "52-week challenge",
+  percent_of_purchase: "A percent of matching purchases",
+  spend_less: "Spend less than usual",
+  cancelled_subscription: "A cancelled subscription",
+  refund: "Refunds and cashback",
+};
+
 function describeRule(r: SavingRule, cur: string): string {
+  if (OTHER_KIND_LABEL[r.kind]) return OTHER_KIND_LABEL[r.kind];
   if (r.kind === "payday") return `Every paycheck${r.minAmount ? ` of ${money(r.minAmount, cur)} or more` : ""} → ${fmtCount(r.amount)}% of it`;
   const what = [r.match ? `“${r.match}”` : null, r.category ? categoryLabel(r.category) : null].filter(Boolean).join(" in ");
   return `Every ${what} purchase${r.minAmount ? ` over ${money(r.minAmount, cur)}` : ""} → ${moneyExact(r.amount, cur)}`;

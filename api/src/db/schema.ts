@@ -63,6 +63,9 @@ export const users = pgTable("users", {
   // 0006: business mode ("I run a business") + optional business name.
   businessMode: boolean("business_mode").notNull().default(false),
   businessName: text("business_name"),
+  // 0013: PennyVault weekly nudge (opt-in) + the week's Monday last claimed.
+  pennyvaultNudge: boolean("pennyvault_nudge").notNull().default(false),
+  lastPennyvaultNudge: text("last_pennyvault_nudge"),
   // 0007: Better deals (lib/deals). Hidden = the user turned the feature off; ZIP optional (NULL = nationwide only).
   dealsHidden: boolean("deals_hidden").notNull().default(false),
   dealsZip: text("deals_zip"),
@@ -476,6 +479,8 @@ export const savingsGoals = pgTable(
     targetAmount: numeric("target_amount", { precision: 14, scale: 2 }).notNull(),
     targetDate: date("target_date"),
     currency: text("currency").notNull(),
+    emoji: text("emoji"), // 0013, ≤ 8 code points
+    template: text("template"), // 0013, GOAL_TEMPLATES (insights/goals.ts)
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: createdAt(),
   },
@@ -504,16 +509,34 @@ export const savingRules = pgTable(
     id: id(),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     goalId: uuid("goal_id").notNull().references(() => savingsGoals.id, { onDelete: "cascade" }),
-    kind: text("kind").notNull(), // per_purchase | payday
+    kind: text("kind").notNull(), // SAVING_RULE_KINDS (insights/savingRules.ts)
     match: text("match"),
     category: text("category"),
     minAmount: numeric("min_amount", { precision: 14, scale: 2 }),
-    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(), // dollars per hit, or percent for payday
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(), // dollars per hit / step / monthly amount, or a percent
     active: boolean("active").notNull().default(true),
     startsOn: date("starts_on").notNull(),
+    // 0013
+    cadence: text("cadence"), // schedule week|biweek|month; spend_less week|month
+    roundTo: integer("round_to"), // round_up 1|2|5
+    reverse: boolean("reverse").notNull().default(false), // challenge_52 counting down
+    baseline: numeric("baseline", { precision: 14, scale: 2 }), // spend_less; null = automatic
     createdAt: createdAt(),
   },
   (t) => [index("saving_rules_user").on(t.userId)],
+);
+
+// 0013 streak freezes: one per user per calendar month; covers the week starting week_start.
+export const streakFreezes = pgTable(
+  "streak_freezes",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    month: text("month").notNull(), // YYYY-MM (the user's month when used)
+    weekStart: date("week_start").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("streak_freezes_user_month").on(t.userId, t.month)],
 );
 
 // Ask SpendVault token usage (never the question or the answer).

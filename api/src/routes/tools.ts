@@ -16,6 +16,7 @@ import { invalid, notFound } from "../lib/errors.js";
 import { num, toDbAmount, toNum } from "../lib/money.js";
 import { loadCardDues, loadGoals, refundWatchViews, syncRefundWatches, userBasicsRow } from "../lib/toolsDb.js";
 import { todayFor } from "../lib/userTime.js";
+import { GOAL_TEMPLATES } from "../lib/insights/goals.js";
 import { planOf, requirePlus } from "../lib/billing/entitlements.js";
 import { hasFeature, limitsFor, plusRequired } from "../lib/plan.js";
 
@@ -161,7 +162,21 @@ export async function toolRoutes(fastify: FastifyInstance) {
     return { currency, items: await loadGoals(req.userId!, today) };
   });
 
-  const goalBody = z.object({ name: z.string().trim().min(1).max(80), targetAmount: money.refine((n) => n > 0, "must be > 0"), targetDate: DATE.nullable().optional() });
+  const goalBody = z.object({
+    name: z.string().trim().min(1).max(80),
+    targetAmount: money.refine((n) => n > 0, "must be > 0"),
+    targetDate: DATE.nullable().optional(),
+    // 0013: ≤ 8 code points (an emoji can be several UTF-16 units); "" clears it.
+    emoji: z
+      .string()
+      .trim()
+      .max(64)
+      .refine((s) => [...s].length <= 8, "at most 8 characters")
+      .nullable()
+      .optional(),
+    template: z.enum(GOAL_TEMPLATES).nullable().optional(),
+  });
+  const emojiOf = (e: string | null | undefined) => (e ? e : null);
 
   app.post("/goals", { preHandler: requireAuth, schema: { body: goalBody.extend({ startingAmount: money.optional() }) } }, async (req, reply) => {
     const userId = req.userId!;
@@ -174,7 +189,15 @@ export async function toolRoutes(fastify: FastifyInstance) {
     if (n >= 20) throw invalid("too_many_goals");
     const [g] = await db
       .insert(savingsGoals)
-      .values({ userId, name: req.body.name, targetAmount: toDbAmount(req.body.targetAmount), targetDate: req.body.targetDate ?? null, currency })
+      .values({
+        userId,
+        name: req.body.name,
+        targetAmount: toDbAmount(req.body.targetAmount),
+        targetDate: req.body.targetDate ?? null,
+        currency,
+        emoji: emojiOf(req.body.emoji),
+        template: req.body.template ?? null,
+      })
       .returning();
     if (req.body.startingAmount && req.body.startingAmount > 0) {
       await db.insert(goalContributions).values({ goalId: g.id, userId, amount: toDbAmount(req.body.startingAmount), contributedOn: today, note: "Starting amount" });
@@ -191,6 +214,8 @@ export async function toolRoutes(fastify: FastifyInstance) {
         ...(b.name !== undefined ? { name: b.name } : {}),
         ...(b.targetAmount !== undefined ? { targetAmount: toDbAmount(b.targetAmount) } : {}),
         ...(b.targetDate !== undefined ? { targetDate: b.targetDate } : {}),
+        ...(b.emoji !== undefined ? { emoji: emojiOf(b.emoji) } : {}),
+        ...(b.template !== undefined ? { template: b.template } : {}),
         updatedAt: new Date(),
       })
       .where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, req.userId!)))

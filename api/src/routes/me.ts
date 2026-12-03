@@ -119,6 +119,8 @@ export async function meRoutes(fastify: FastifyInstance) {
             timezone: z.string().max(64).refine(isValidTimeZone, "unknown time zone").nullable(),
             digestWeekly: z.boolean(),
             digestMonthly: z.boolean(),
+            // 0013 PennyVault weekly nudge email (opt-in)
+            pennyvaultNudge: z.boolean(),
             // 0006 business mode
             businessMode: z.boolean(),
             businessName: z.string().trim().max(80).nullable(),

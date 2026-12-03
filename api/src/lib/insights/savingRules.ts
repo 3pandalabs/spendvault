@@ -1,29 +1,87 @@
-// Saving rules (0011, PennyVault stage 1): turn the user's own spending into a
+// Saving rules (0011 + 0013, PennyVault): turn the user's own spending into a
 // tally owed to their savings goals. Pure (no env/db). SpendVault never moves
 // money: "owed" is what the rules earned minus what the user already said they
 // moved ("settled" contributions, source = "rules").
 //
+// Transaction kinds (one hit per matching transaction):
 //   per_purchase: every spend debit (isSpendDebit: not NON_SPEND) whose merchant
 //     contains `match` (case-insensitive) and/or whose category = `category`
 //     (both set → both must match), amount ≥ minAmount when set → `amount` per hit.
+//   percent_of_purchase: per_purchase matching → `amount` % of the purchase.
+//   round_up: every spend debit → the gap up to the next multiple of `roundTo`.
 //   payday: every income credit (incomeTxns: attributed refunds excluded)
 //     ≥ minAmount (default 200) → `amount` percent of it, rounded to cents.
-//   Only rows in `currency` (the user's base currency), not superseded, posted
-//   on/after the rule's startsOn and on/before today count.
+//   refund: refund/cashback credits ≥ minAmount → `amount` % of it.
+// Synthetic kinds (no transaction; hitId = `${ruleId}:${date}`):
+//   schedule: `amount` on startsOn and every week / 2 weeks / month after.
+//   challenge_52: week n earns n × step (or (53 − n) × step reversed), 52 weeks.
+//   spend_less: per completed week/month, max(0, baseline − matched spend).
+//   cancelled_subscription: a detected subscription's monthly amount, once a
+//     month after its expected charge didn't come.
+// Only rows in `currency` (the user's base currency), not superseded, posted
+// on/after the rule's startsOn and on/before today count.
 //
 // No-spend streak: a day is "discretionary-free" when it has no spend debit in
 // a discretionary category = not essential (CATEGORIES[*].essential) and not an
 // automatic bill (subscriptions, fees_charges). Groceries, rent, utilities,
-// fuel etc. never break a streak.
+// fuel etc. never break a streak. A frozen week (streak freeze, 0013) counts
+// as discretionary-free.
 
-import { addDays, daysBetween, incomeTxns, isEssential, isSpendDebit, round2, usable, type Txn } from "./util.js";
+import { detectRecurring, type Recurring } from "./recurring.js";
+import {
+  addDays,
+  addMonths,
+  daysBetween,
+  daysInMonth,
+  incomeTxns,
+  isEssential,
+  isSpendDebit,
+  merchantKey,
+  monthEnd,
+  monthOf,
+  monthStart,
+  round2,
+  spendEntries,
+  usable,
+  type Txn,
+} from "./util.js";
 
-export type SavingRuleKind = "per_purchase" | "payday";
+export const SAVING_RULE_KINDS = [
+  "per_purchase",
+  "payday",
+  "schedule",
+  "round_up",
+  "challenge_52",
+  "percent_of_purchase",
+  "spend_less",
+  "cancelled_subscription",
+  "refund",
+] as const;
+export type SavingRuleKind = (typeof SAVING_RULE_KINDS)[number];
+/** Kinds whose hits are transactions; the rest are synthetic (transactionId null). */
+export const TXN_RULE_KINDS: ReadonlySet<SavingRuleKind> = new Set(["per_purchase", "payday", "percent_of_purchase", "round_up", "refund"]);
+export type RuleCadence = "week" | "biweek" | "month";
+export const SCHEDULE_CADENCES: readonly RuleCadence[] = ["week", "biweek", "month"];
+export const SPEND_LESS_CADENCES: readonly RuleCadence[] = ["week", "month"];
+export const ROUND_TO = [1, 2, 5] as const;
 
 export const MAX_SAVING_RULES = 10;
 export const PAYDAY_DEFAULT_MIN = 200;
 export const PAYDAY_MAX_PCT = 50;
 export const PER_PURCHASE_MAX = 10_000;
+export const SCHEDULE_MAX = 10_000;
+export const PERCENT_PURCHASE_MIN = 0.1;
+export const PERCENT_PURCHASE_MAX = 50;
+export const REFUND_MAX_PCT = 100;
+export const CHALLENGE_WEEKS = 52;
+export const CHALLENGE_STEP_MAX = 100;
+export const BASELINE_MAX = 1_000_000;
+export const SUBSCRIPTION_AMOUNT_MAX = 10_000;
+/** An expected subscription charge this many days late (with no charge) means it stopped. */
+export const CANCELLED_GRACE_DAYS = 7;
+/** History before startsOn the detectors need. */
+export const CANCELLED_LOOKBACK_DAYS = 400;
+export const SPEND_LESS_LOOKBACK_DAYS = 130;
 /** Spend categories that are automatic bills, not choices: never break a streak. */
 export const STREAK_IGNORED = new Set(["subscriptions", "fees_charges"]);
 export const STREAK_WINDOW_DAYS = 90;
@@ -38,6 +96,11 @@ export type SavingRuleInput = {
   amount: number;
   active: boolean;
   startsOn: string;
+  // 0013 (optional so older callers/tests keep working; null/false when unused)
+  cadence?: RuleCadence | null;
+  roundTo?: number | null;
+  reverse?: boolean;
+  baseline?: number | null;
 };
 
 export type RuleStats = { hitsThisWeek: number; earnedThisWeek: number; hits: number; earned: number };
@@ -52,8 +115,22 @@ export type SavingRulesResult = {
 
 export type Streak = { current: number; best90: number; through: string | null };
 
-/** One transaction counting toward one rule (GET /saving-rules/hits; the stats are built from these). */
-export type RuleHit = { transactionId: string; ruleId: string; goalId: string; amount: number; postedOn: string; merchant: string; txnAmount: number };
+/**
+ * One hit counting toward one rule (GET /saving-rules/hits; the stats are built from these).
+ * Transaction hits: hitId = `${transactionId}:${ruleId}`. Synthetic hits: transactionId,
+ * merchant and txnAmount are null and hitId = `${ruleId}:${postedOn}`.
+ */
+export type RuleHit = {
+  hitId: string;
+  kind: SavingRuleKind;
+  transactionId: string | null;
+  ruleId: string;
+  goalId: string;
+  amount: number;
+  postedOn: string;
+  merchant: string | null;
+  txnAmount: number | null;
+};
 
 /** Monday of `today`'s week. */
 export function weekStart(today: string): string {
@@ -61,41 +138,198 @@ export function weekStart(today: string): string {
   return addDays(today, -((w + 6) % 7));
 }
 
-/** Does a transaction count for a rule (date window aside)? Returns what it earns, or null. */
-export function ruleEarns(rule: SavingRuleInput, t: Txn, isIncome: boolean): number | null {
-  if (rule.kind === "per_purchase") {
-    if (!isSpendDebit(t)) return null;
-    if (!rule.match && !rule.category) return null;
-    if (rule.match && !t.merchant.toLowerCase().includes(rule.match.trim().toLowerCase())) return null;
-    if (rule.category && t.category !== rule.category) return null;
-    if (rule.minAmount != null && t.amount < rule.minAmount) return null;
-    return rule.amount;
-  }
-  if (!isIncome) return null;
-  if (t.amount < (rule.minAmount ?? PAYDAY_DEFAULT_MIN)) return null;
-  return round2((t.amount * rule.amount) / 100);
+/** The earliest transaction date the rules need (for the DB loader). */
+export function rulesNeedFrom(rules: readonly SavingRuleInput[], today: string): string {
+  const starts = rules.map((r) =>
+    r.kind === "cancelled_subscription" ? addDays(r.startsOn, -CANCELLED_LOOKBACK_DAYS) : r.kind === "spend_less" ? addDays(r.startsOn, -SPEND_LESS_LOOKBACK_DAYS) : r.startsOn,
+  );
+  return [addDays(today, -STREAK_WINDOW_DAYS), ...starts].sort()[0];
 }
 
+// ---------------------------------------------------------------- transaction matching
+
+/** per_purchase-style match: spend debit, merchant contains `match` and/or category, (optionally) ≥ minAmount. */
+function matchesPurchase(rule: SavingRuleInput, t: Txn, withMin = true): boolean {
+  if (!isSpendDebit(t)) return false;
+  if (!rule.match && !rule.category) return false;
+  if (rule.match && !t.merchant.toLowerCase().includes(rule.match.trim().toLowerCase())) return false;
+  if (rule.category && t.category !== rule.category) return false;
+  if (withMin && rule.minAmount != null && t.amount < rule.minAmount) return false;
+  return true;
+}
+
+const REFUND_WORDS = /refund|reversal|\breturn|cash\s*back|cashback/i;
+
 /**
- * Every (transaction, rule) pair that earns something: base currency, posted on/after
- * the rule's start and not after today. The single source of rule matching: the stats
- * and owed amounts are sums of these, and PennyVault reads them (no copy of the logic).
- * Newest first, then rule order.
+ * A credit that gives money back: an attributed refund (merchant has spend debits) or one whose
+ * text says so. The generic "Income/refund" merchant bucket (salary lands there too) isn't evidence.
+ */
+export function isRefundCredit(t: Txn, attributedRefunds: ReadonlySet<string>): boolean {
+  if (t.direction !== "credit" || t.category !== "income") return false;
+  if (attributedRefunds.has(t.id)) return true;
+  const merchant = merchantKey(t.merchant) === "income/refund" ? "" : t.merchant;
+  return REFUND_WORDS.test(`${merchant} ${t.descriptionRaw}`);
+}
+
+/** Cents to the next multiple of `roundTo` dollars (0 for an exact multiple). */
+export function roundUpGap(amount: number, roundTo: number): number {
+  const cents = Math.round(amount * 100);
+  const step = Math.round(roundTo * 100);
+  if (step <= 0) return 0;
+  const rem = cents % step;
+  return rem === 0 ? 0 : (step - rem) / 100;
+}
+
+/** Does a transaction count for a rule (date window aside)? Returns what it earns, or null. */
+export function ruleEarns(rule: SavingRuleInput, t: Txn, isIncome: boolean, isRefund = false): number | null {
+  const positive = (n: number) => (n > 0 ? n : null);
+  switch (rule.kind) {
+    case "per_purchase":
+      return matchesPurchase(rule, t) ? rule.amount : null;
+    case "percent_of_purchase":
+      return matchesPurchase(rule, t) ? positive(round2((t.amount * rule.amount) / 100)) : null;
+    case "round_up":
+      return isSpendDebit(t) && rule.roundTo ? positive(roundUpGap(t.amount, rule.roundTo)) : null;
+    case "payday":
+      if (!isIncome) return null;
+      if (t.amount < (rule.minAmount ?? PAYDAY_DEFAULT_MIN)) return null;
+      return round2((t.amount * rule.amount) / 100);
+    case "refund":
+      if (!isRefund) return null;
+      if (rule.minAmount != null && t.amount < rule.minAmount) return null;
+      return positive(round2((t.amount * rule.amount) / 100));
+    default:
+      return null;
+  }
+}
+
+// ---------------------------------------------------------------- synthetic hits
+
+/** `start`'s day of the month, k months later, clamped to that month's last day. */
+function sameDayMonthsLater(start: string, k: number): string {
+  const m = addMonths(monthOf(start), k);
+  const day = Math.min(+start.slice(8, 10), daysInMonth(m));
+  return `${m}-${String(day).padStart(2, "0")}`;
+}
+
+/** schedule: startsOn, then every cadence step, up to today. */
+export function scheduleDates(startsOn: string, cadence: RuleCadence, today: string): string[] {
+  const out: string[] = [];
+  for (let k = 0; k < 5000; k++) {
+    const d = cadence === "month" ? sameDayMonthsLater(startsOn, k) : addDays(startsOn, k * (cadence === "week" ? 7 : 14));
+    if (d > today) break;
+    out.push(d);
+  }
+  return out;
+}
+
+/** challenge_52: [date, amount] per week reached so far. */
+export function challengeWeeks(startsOn: string, step: number, reverse: boolean, today: string): Array<[string, number]> {
+  const out: Array<[string, number]> = [];
+  for (let n = 1; n <= CHALLENGE_WEEKS; n++) {
+    const d = addDays(startsOn, 7 * (n - 1));
+    if (d > today) break;
+    out.push([d, round2((reverse ? CHALLENGE_WEEKS + 1 - n : n) * step)]);
+  }
+  return out;
+}
+
+type Period = { start: string; end: string };
+const periodOf = (d: string, cadence: RuleCadence): Period => {
+  if (cadence === "month") return { start: monthStart(monthOf(d)), end: monthEnd(monthOf(d)) };
+  const s = weekStart(d);
+  return { start: s, end: addDays(s, 6) };
+};
+const shiftPeriod = (p: Period, cadence: RuleCadence, n: number): Period =>
+  cadence === "month" ? periodOf(addMonths(monthOf(p.start), n) + "-01", cadence) : periodOf(addDays(p.start, 7 * n), cadence);
+
+/**
+ * spend_less: [period end, earned] per completed period starting on/after startsOn.
+ * `rows` = usable base-currency rows (any dates). Baseline: the rule's, else the average
+ * of the 3 full periods before startsOn (null when there's no row before startsOn).
+ */
+export function spendLessPeriods(rule: SavingRuleInput, rows: readonly Txn[], today: string): Array<[string, number]> {
+  const cadence: RuleCadence = rule.cadence === "month" ? "month" : "week";
+  const spent = (p: Period) => rows.filter((t) => t.postedOn >= p.start && t.postedOn <= p.end && matchesPurchase(rule, t, false)).reduce((s, t) => s + t.amount, 0);
+  let baseline = rule.baseline ?? null;
+  const containing = periodOf(rule.startsOn, cadence);
+  if (baseline === null) {
+    if (!rows.some((t) => t.postedOn < rule.startsOn)) return [];
+    baseline = [1, 2, 3].reduce((s, i) => s + spent(shiftPeriod(containing, cadence, -i)), 0) / 3;
+  }
+  const out: Array<[string, number]> = [];
+  let p = containing.start < rule.startsOn ? shiftPeriod(containing, cadence, 1) : containing;
+  for (let i = 0; i < 2000 && p.end < today; i++, p = shiftPeriod(p, cadence, 1)) {
+    const earned = round2(Math.max(0, baseline - spent(p)));
+    if (earned > 0) out.push([p.end, earned]);
+  }
+  return out;
+}
+
+/** The detected recurring charge a cancelled_subscription rule points at (exact merchant first, else contains). */
+export function findSubscription(match: string, recurring: readonly Recurring[]): Recurring | null {
+  const k = merchantKey(match);
+  if (!k) return null;
+  return recurring.find((r) => r.merchantKey === k) ?? [...recurring].filter((r) => r.merchantKey.includes(k)).sort((a, b) => b.monthlyAmount - a.monthlyAmount)[0] ?? null;
+}
+
+/** cancelled_subscription: the dates it earns (expected charge that never came, then monthly). */
+export function cancelledSubscriptionDates(rule: SavingRuleInput, recurring: readonly Recurring[], today: string): string[] {
+  const r = rule.match ? findSubscription(rule.match, recurring) : null;
+  if (!r) return [];
+  const out: string[] = [];
+  for (let k = 0; k < 1000; k++) {
+    const d = sameDayMonthsLater(r.nextExpectedOn, k);
+    if (addDays(d, CANCELLED_GRACE_DAYS) > today) break;
+    if (d >= rule.startsOn) out.push(d);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- hits
+
+/**
+ * Every hit: (transaction, rule) pairs that earn something, plus synthetic hits for
+ * schedule / challenge / spend_less / cancelled subscriptions. Base currency, dated
+ * on/after the rule's start and not after today. The single source of rule matching:
+ * the stats and owed amounts are sums of these, and PennyVault reads them (no copy of
+ * the logic). Newest first, then transaction/hit id, then rule order.
  */
 export function ruleHits(rules: readonly SavingRuleInput[], txns: readonly Txn[], currency: string, today: string): RuleHit[] {
   const rows = usable(txns, currency).filter((t) => t.postedOn <= today);
   const income = new Set(incomeTxns(rows).map((t) => t.id));
+  const needsRefunds = rules.some((r) => r.kind === "refund");
+  const attributed = needsRefunds ? new Set(spendEntries(rows).filter((e) => e.amount < 0).map((e) => e.txn.id)) : new Set<string>();
+  let recurring: Recurring[] | null = null;
   const out: RuleHit[] = [];
+  const synth = (r: SavingRuleInput, postedOn: string, amount: number) => {
+    if (postedOn < r.startsOn || postedOn > today || !(amount > 0)) return;
+    out.push({ hitId: `${r.id}:${postedOn}`, kind: r.kind, transactionId: null, ruleId: r.id, goalId: r.goalId, amount: round2(amount), postedOn, merchant: null, txnAmount: null });
+  };
   for (const r of rules) {
-    for (const t of rows) {
-      if (t.postedOn < r.startsOn) continue;
-      const e = ruleEarns(r, t, income.has(t.id));
-      if (e === null) continue;
-      out.push({ transactionId: t.id, ruleId: r.id, goalId: r.goalId, amount: e, postedOn: t.postedOn, merchant: t.merchant, txnAmount: t.amount });
+    if (TXN_RULE_KINDS.has(r.kind)) {
+      for (const t of rows) {
+        if (t.postedOn < r.startsOn) continue;
+        const e = ruleEarns(r, t, income.has(t.id), needsRefunds && isRefundCredit(t, attributed));
+        if (e === null) continue;
+        out.push({ hitId: `${t.id}:${r.id}`, kind: r.kind, transactionId: t.id, ruleId: r.id, goalId: r.goalId, amount: e, postedOn: t.postedOn, merchant: t.merchant, txnAmount: t.amount });
+      }
+    } else if (r.kind === "schedule") {
+      if (r.cadence) for (const d of scheduleDates(r.startsOn, r.cadence, today)) synth(r, d, r.amount);
+    } else if (r.kind === "challenge_52") {
+      for (const [d, a] of challengeWeeks(r.startsOn, r.amount, Boolean(r.reverse), today)) synth(r, d, a);
+    } else if (r.kind === "spend_less") {
+      for (const [d, a] of spendLessPeriods(r, rows, today)) synth(r, d, a);
+    } else if (r.kind === "cancelled_subscription") {
+      recurring ??= detectRecurring(rows, currency, today);
+      for (const d of cancelledSubscriptionDates(r, recurring, today)) synth(r, d, r.amount);
     }
   }
   const order = new Map(rules.map((r, i) => [r.id, i]));
-  return out.sort((a, b) => b.postedOn.localeCompare(a.postedOn) || a.transactionId.localeCompare(b.transactionId) || order.get(a.ruleId)! - order.get(b.ruleId)!);
+  return out.sort(
+    (a, b) =>
+      b.postedOn.localeCompare(a.postedOn) || (a.transactionId ?? a.hitId).localeCompare(b.transactionId ?? b.hitId) || order.get(a.ruleId)! - order.get(b.ruleId)!,
+  );
 }
 
 export function computeSavingRules(
@@ -104,6 +338,7 @@ export function computeSavingRules(
   settled: readonly SettledContribution[],
   currency: string,
   today: string,
+  frozenWeeks: readonly string[] = [],
 ): SavingRulesResult {
   const monday = weekStart(today);
   const stats = new Map<string, RuleStats>();
@@ -128,8 +363,10 @@ export function computeSavingRules(
     return { goalId, owed: round2(Math.max(0, earned - paid)) };
   });
 
-  return { stats, owedByGoal, streak: noSpendStreak(txns, currency, today) };
+  return { stats, owedByGoal, streak: noSpendStreak(txns, currency, today, frozenWeeks) };
 }
+
+// ---------------------------------------------------------------- streak
 
 /** A spend debit the user chose (not essential, not an automatic bill). */
 export const isDiscretionary = (t: Txn) => isSpendDebit(t) && !isEssential(t.category) && !STREAK_IGNORED.has(t.category);
@@ -138,16 +375,18 @@ export const isDiscretionary = (t: Txn) => isSpendDebit(t) && !isEssential(t.cat
  * Consecutive discretionary-free days ending at min(yesterday, newest
  * transaction date), so a statement that hasn't arrived yet doesn't count as
  * days of not spending. Days before the first transaction in the window don't
- * count either. best90 = the longest such run in the last 90 days.
+ * count either. best90 = the longest such run in the last 90 days. Days in a
+ * frozen week (`frozenWeeks` = Mondays) count as discretionary-free.
  */
-export function noSpendStreak(txns: readonly Txn[], currency: string, today: string): Streak {
+export function noSpendStreak(txns: readonly Txn[], currency: string, today: string, frozenWeeks: readonly string[] = []): Streak {
   const yesterday = addDays(today, -1);
   const windowStart = addDays(today, -STREAK_WINDOW_DAYS);
   const rows = usable(txns, currency).filter((t) => t.postedOn >= windowStart && t.postedOn <= yesterday);
   if (!rows.length) return { current: 0, best90: 0, through: null };
+  const frozen = new Set(frozenWeeks);
   const first = rows.reduce((m, t) => (t.postedOn < m ? t.postedOn : m), rows[0].postedOn);
   const through = rows.reduce((m, t) => (t.postedOn > m ? t.postedOn : m), rows[0].postedOn);
-  const spendDays = new Set(rows.filter(isDiscretionary).map((t) => t.postedOn));
+  const spendDays = new Set(rows.filter(isDiscretionary).map((t) => t.postedOn).filter((d) => !frozen.has(weekStart(d))));
   let best = 0;
   let run = 0;
   const n = daysBetween(first, through);
@@ -157,4 +396,23 @@ export function noSpendStreak(txns: readonly Txn[], currency: string, today: str
     best = Math.max(best, run);
   }
   return { current: run, best90: best, through };
+}
+
+/**
+ * The week (its Monday) a streak freeze should cover: the most recent week in the
+ * streak window (up to yesterday) with a discretionary spend day that isn't frozen
+ * yet, else the current week. null = that week is already frozen.
+ */
+export function freezeTarget(txns: readonly Txn[], currency: string, today: string, frozenWeeks: readonly string[]): string | null {
+  const frozen = new Set(frozenWeeks);
+  const yesterday = addDays(today, -1);
+  const windowStart = addDays(today, -STREAK_WINDOW_DAYS);
+  const missed = usable(txns, currency)
+    .filter((t) => t.postedOn >= windowStart && t.postedOn <= yesterday && isDiscretionary(t))
+    .map((t) => weekStart(t.postedOn))
+    .filter((w) => !frozen.has(w))
+    .sort();
+  if (missed.length) return missed[missed.length - 1];
+  const current = weekStart(today);
+  return frozen.has(current) ? null : current;
 }

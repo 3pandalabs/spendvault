@@ -3,13 +3,26 @@
 // (insights/cards, goals, refunds, receipts/returns, prices) never import this.
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, type DbOrTx } from "../db/index.js";
-import { accounts, goalContributions, receiptItems, receipts, refundWatches, savingRules, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
+import { accounts, goalContributions, receiptItems, receipts, refundWatches, savingRules, savingsGoals, streakFreezes, transactionSplits, transactions, users } from "../db/schema.js";
 import { cardDues, type CardDue, type CardStatementInput } from "./insights/cards.js";
-import { goalProgress } from "./insights/goals.js";
-import { computeSavingRules, ruleHits, STREAK_WINDOW_DAYS, type SavingRuleInput, type SavingRuleKind, type SettledContribution } from "./insights/savingRules.js";
+import { GOAL_TEMPLATES, goalProgress, weeklyPace, type GoalTemplate } from "./insights/goals.js";
+import { detectRecurring } from "./insights/recurring.js";
+import {
+  CANCELLED_LOOKBACK_DAYS,
+  computeSavingRules,
+  findSubscription,
+  freezeTarget,
+  ruleHits,
+  rulesNeedFrom,
+  STREAK_WINDOW_DAYS,
+  type RuleCadence,
+  type SavingRuleInput,
+  type SavingRuleKind,
+  type SettledContribution,
+} from "./insights/savingRules.js";
 import { accountLabel, loadTxns } from "./insights/load.js";
 import { resolveRefunds, refundStatus, type RefundWatchInput } from "./insights/refunds.js";
-import { addDays, round2 } from "./insights/util.js";
+import { addDays, monthOf, round2, usable } from "./insights/util.js";
 import { num, toDbAmount, toNum } from "./money.js";
 import type { ReturnAlertReceipt } from "./receipts/returns.js";
 
@@ -80,14 +93,18 @@ export async function loadGoals(userId: string, today: string) {
   return goals.map((g) => {
     const mine = contribs.filter((c) => c.goalId === g.id);
     const list = mine.map((c) => ({ amount: num(c.amount), contributedOn: c.contributedOn }));
+    const input = { targetAmount: num(g.targetAmount), targetDate: g.targetDate, contributions: list };
     return {
       id: g.id,
       name: g.name,
+      emoji: g.emoji ?? null,
+      template: (GOAL_TEMPLATES as readonly string[]).includes(g.template ?? "") ? (g.template as GoalTemplate) : null,
       targetAmount: num(g.targetAmount),
       targetDate: g.targetDate,
       currency: g.currency,
       createdAt: g.createdAt.toISOString(),
-      progress: goalProgress({ targetAmount: num(g.targetAmount), targetDate: g.targetDate, contributions: list }, today),
+      ...weeklyPace(input, today),
+      progress: goalProgress(input, today),
       contributions: mine.slice(0, 50).map((c) => ({ id: c.id, amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, source: c.source === "rules" ? ("rules" as const) : null, createdAt: c.createdAt.toISOString() })),
     };
   });
@@ -107,8 +124,44 @@ async function savingRuleInputs(exec: DbOrTx, userId: string) {
     amount: num(r.amount),
     active: r.active,
     startsOn: r.startsOn,
+    cadence: (r.cadence as RuleCadence | null) ?? null,
+    roundTo: r.roundTo ?? null,
+    reverse: r.reverse,
+    baseline: toNum(r.baseline),
   }));
   return { rows, inputs };
+}
+
+// ---------------------------------------------------------------- streak freezes (0013)
+
+/** Mondays of the caller's frozen weeks in the streak window (newest first) and whether this month's freeze is left. */
+async function streakFreezeState(exec: DbOrTx, userId: string, today: string) {
+  const rows = await exec.select({ month: streakFreezes.month, weekStart: streakFreezes.weekStart }).from(streakFreezes).where(eq(streakFreezes.userId, userId));
+  const windowStart = addDays(today, -STREAK_WINDOW_DAYS - 6);
+  const frozenWeeks = [...new Set(rows.map((r) => r.weekStart).filter((w) => w >= windowStart))].sort().reverse();
+  const freezesLeft: 0 | 1 = rows.some((r) => r.month === monthOf(today)) ? 0 : 1;
+  return { frozenWeeks, freezesLeft };
+}
+
+/**
+ * POST /saving-rules/streak/freeze: uses this month's freeze on the most recent
+ * missed week (else the current week). The unique (user, month) index makes a
+ * double tap record one freeze. Returns the error code, or null on success.
+ */
+export async function useStreakFreeze(userId: string, currency: string, today: string): Promise<"no_freezes_left" | "already_frozen" | null> {
+  const state = await streakFreezeState(db, userId, today);
+  if (!state.freezesLeft) return "no_freezes_left";
+  const txns = await loadTxns(userId, currency, addDays(today, -STREAK_WINDOW_DAYS), today);
+  const week = freezeTarget(txns, currency, today, state.frozenWeeks);
+  if (!week) return "already_frozen";
+  const ins = await db.insert(streakFreezes).values({ userId, month: monthOf(today), weekStart: week }).onConflictDoNothing().returning({ id: streakFreezes.id });
+  return ins.length ? null : "no_freezes_left";
+}
+
+/** cancelled_subscription: the detected subscription for `match` (from 400 days back), or null. */
+export async function detectSubscriptionFor(userId: string, currency: string, today: string, match: string) {
+  const txns = await loadTxns(userId, currency, addDays(today, -CANCELLED_LOOKBACK_DAYS), today);
+  return findSubscription(match, detectRecurring(usable(txns, currency), currency, today));
 }
 
 async function settledContributions(exec: DbOrTx, userId: string): Promise<SettledContribution[]> {
@@ -119,32 +172,40 @@ async function settledContributions(exec: DbOrTx, userId: string): Promise<Settl
   return rows.map((c) => ({ goalId: c.goalId, amount: num(c.amount), contributedOn: c.contributedOn }));
 }
 
-/** Rows the rules + streak need: base currency, from the earliest rule start (or 90 days back) to today. */
+/** Rows the rules + streak need: base currency, from the earliest date any rule needs (or 90 days back) to today. */
 async function savingRuleTxns(userId: string, currency: string, today: string, inputs: readonly SavingRuleInput[]) {
-  const from = [addDays(today, -STREAK_WINDOW_DAYS), ...inputs.map((r) => r.startsOn)].sort()[0];
-  return loadTxns(userId, currency, from, today);
+  return loadTxns(userId, currency, rulesNeedFrom(inputs, today), today);
 }
 
-/** GET /saving-rules body: rules with stats, owed per goal, no-spend streak. Scoped to the caller. */
+/** GET /saving-rules body: rules with stats, owed per goal, no-spend streak (+ freezes). Scoped to the caller. */
 export async function loadSavingRules(userId: string, currency: string, today: string) {
-  const [{ rows, inputs }, settled] = await Promise.all([savingRuleInputs(db, userId), settledContributions(db, userId)]);
+  const [{ rows, inputs }, settled, freezes] = await Promise.all([savingRuleInputs(db, userId), settledContributions(db, userId), streakFreezeState(db, userId, today)]);
   const txns = await savingRuleTxns(userId, currency, today, inputs);
-  const out = computeSavingRules(inputs, txns, settled, currency, today);
+  const out = computeSavingRules(inputs, txns, settled, currency, today, freezes.frozenWeeks);
   return {
     currency,
     rules: inputs.map((r, i) => ({ ...r, createdAt: rows[i].createdAt.toISOString(), stats: out.stats.get(r.id)! })),
     owedByGoal: out.owedByGoal,
-    streak: out.streak,
+    streak: { ...out.streak, freezesLeft: freezes.freezesLeft, frozenWeeks: freezes.frozenWeeks },
   };
 }
 
-/** GET /saving-rules/hits: which transactions earned what for which rule, posted in [from, to]. Scoped to the caller. */
+/** GET /saving-rules/hits: every hit dated in [from, to]. Scoped to the caller. */
 export async function loadSavingRuleHits(userId: string, currency: string, today: string, from: string, to: string) {
   const { inputs } = await savingRuleInputs(db, userId);
   const end = to < today ? to : today;
   if (!inputs.length || from > end) return { currency, from, to, items: [] };
-  const txns = await loadTxns(userId, currency, from, end);
-  return { currency, from, to, items: ruleHits(inputs, txns, currency, today) };
+  // Same rows as the stats: spend_less baselines and subscription detection look before `from`.
+  const txns = await savingRuleTxns(userId, currency, today, inputs);
+  return { currency, from, to, items: ruleHits(inputs, txns, currency, today).filter((h) => h.postedOn >= from && h.postedOn <= end) };
+}
+
+/** This week's (Monday..today) total across the rules: the PennyVault nudge amount. */
+export async function savingRulesWeekTotal(userId: string, currency: string, today: string): Promise<number> {
+  const { inputs } = await savingRuleInputs(db, userId);
+  if (!inputs.length) return 0;
+  const r = await loadSavingRules(userId, currency, today);
+  return round2(r.rules.reduce((s, x) => s + x.stats.earnedThisWeek, 0));
 }
 
 /** Total owed across goals (weekly/monthly digest line). */
