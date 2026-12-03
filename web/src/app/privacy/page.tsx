@@ -120,10 +120,11 @@ export default function PrivacyPage() {
           matched as the refund. Typical store return windows come from a built-in table; we don&apos;t contact stores.
         </p>
         <H3>Savings goals (only if you add them)</H3>
-        <p>Each goal&apos;s name, target amount and date, and the contributions you log. SpendVault doesn&apos;t move money.</p>
+        <p>Each goal&apos;s name, emoji and type if you pick them, target amount and date, and the contributions you log. SpendVault doesn&apos;t move money.</p>
         <p>
-          Saving rules you set (a merchant word or category, a minimum, an amount or percent, and which goal) are stored too. They only read
-          your transactions to keep a tally; they never move money or contact your bank.
+          Saving rules you set (a merchant word or category, a minimum, an amount or percent, a schedule, a round-up size, a baseline, and
+          which goal) are stored too, along with the weeks you used a streak freeze. They only read your transactions to keep a tally; they
+          never move money or contact your bank.
         </p>
         <H3>Ask SpendVault (only if you use it)</H3>
         <p>
@@ -228,7 +229,8 @@ export default function PrivacyPage() {
           <li>
             To send you emails you&apos;ve asked for: spending alerts and reminders (card payments due, return windows closing, missing
             refunds; you can turn these off), the weekly or monthly summary (which includes your spending totals, top categories, new
-            subscriptions and upcoming card payments; turn it off in Settings), password resets and service notices.
+            subscriptions and upcoming card payments; turn it off in Settings), the weekly PennyVault nudge if you turn it on (what
+            your saving rules add up to that week; every email has a link to turn it off), password resets and service notices.
           </li>
           <li>To answer questions you ask Ask SpendVault, using only your own data, never a household partner&apos;s or anyone else&apos;s.</li>
           <li>To keep the service secure, prevent abuse and fix problems.</li>

@@ -19,6 +19,7 @@ import { buildPeriodDigest, digestsDue, digestWorthSending, summarizePeriod, typ
 import { returnWindowAlerts } from "../receipts/returns.js";
 import { loadCardDues, loadReturnAlertReceipts, savingRulesOwedTotal, syncRefundWatches, watchInput } from "../toolsDb.js";
 import { hourIn, todayFor, userTimeZone } from "../userTime.js";
+import { sendPennyNudges } from "../pennyNudgeSend.js";
 
 const HOUR = 3_600_000;
 const log = (msg: string, fields: Record<string, string | number> = {}) =>
@@ -245,6 +246,11 @@ export async function runInsightsSweepOnce(): Promise<{ users: number; created: 
     await sendPeriodDigests();
   } catch (err) {
     log("period digests failed", { error: String(err).slice(0, 200) });
+  }
+  try {
+    await sendPennyNudges(); // 0013, opt-in weekly
+  } catch (err) {
+    log("pennyvault nudges failed", { error: String(err).slice(0, 200) });
   }
   return { users: active.rows.length, created };
 }

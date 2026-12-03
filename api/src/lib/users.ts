@@ -17,6 +17,7 @@ export function userView(u: UserRow) {
     timezone: u.timezone ?? null,
     digestWeekly: u.digestWeekly,
     digestMonthly: u.digestMonthly,
+    pennyvaultNudge: u.pennyvaultNudge,
     businessMode: u.businessMode,
     businessName: u.businessName ?? null,
     dealsHidden: u.dealsHidden,

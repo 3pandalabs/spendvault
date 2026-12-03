@@ -44,6 +44,7 @@ export type User = {
   timezone?: string | null;
   digestWeekly?: boolean;
   digestMonthly?: boolean;
+  pennyvaultNudge?: boolean;
   /** 0006 business mode ("I run a business"). */
   businessMode?: boolean;
   businessName?: string | null;
@@ -99,6 +100,7 @@ export type MePatch = {
   timezone?: string | null;
   digestWeekly?: boolean;
   digestMonthly?: boolean;
+  pennyvaultNudge?: boolean;
   businessMode?: boolean;
   businessName?: string | null;
   dealsHidden?: boolean;
@@ -635,10 +637,14 @@ export type GoalStatus = "done" | "on_track" | "behind" | "overdue" | "no_date";
 export type Goal = {
   id: string;
   name: string;
+  emoji?: string | null;
+  template?: "emergency" | "vacation" | "holidays" | "car" | "home" | "other" | null;
   targetAmount: number;
   targetDate: string | null;
   currency: string;
   createdAt: string;
+  perWeekNeeded?: number | null;
+  onTrack?: boolean | null;
   progress: {
     saved: number;
     remaining: number;
@@ -652,16 +658,31 @@ export type Goal = {
 };
 
 // ---- 0011: saving rules (SpendVault never moves money) ----
+/** Kinds this web app can create. */
 export type SavingRuleKind = "per_purchase" | "payday";
+/** Every kind the API may return (0013 added the rest; PennyVault creates them). */
+export type AnySavingRuleKind =
+  | SavingRuleKind
+  | "schedule"
+  | "round_up"
+  | "challenge_52"
+  | "percent_of_purchase"
+  | "spend_less"
+  | "cancelled_subscription"
+  | "refund";
 export type SavingRule = {
   id: string;
   goalId: string;
-  kind: SavingRuleKind;
+  kind: AnySavingRuleKind;
   match: string | null;
   category: string | null;
   minAmount: number | null;
   /** Dollars per hit (per_purchase) or percent (payday). */
   amount: number;
+  cadence?: "week" | "biweek" | "month" | null;
+  roundTo?: number | null;
+  reverse?: boolean;
+  baseline?: number | null;
   active: boolean;
   startsOn: string;
   createdAt: string;
@@ -671,7 +692,7 @@ export type SavingRules = {
   currency: string;
   rules: SavingRule[];
   owedByGoal: Array<{ goalId: string; owed: number }>;
-  streak: { current: number; best90: number; through: string | null };
+  streak: { current: number; best90: number; through: string | null; freezesLeft?: number; frozenWeeks?: string[] };
 };
 export type SavingRuleInput = { goalId: string; kind: SavingRuleKind; match?: string | null; category?: string | null; minAmount?: number | null; amount: number };
 

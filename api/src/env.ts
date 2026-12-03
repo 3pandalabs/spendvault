@@ -20,6 +20,9 @@ const schema = z.object({
 
   WEB_ORIGIN: z.string().url().default("http://localhost:3000"),
   CORS_ORIGINS: optional,
+  // Public URL of this API, for links in emails that hit the API directly
+  // (the PennyVault nudge's turn-off link, 0013).
+  API_ORIGIN: z.string().url().default("https://api.spendvault.3pandalabs.com"),
 
   // Forwarding addresses are `<INBOUND_MAILBOX>+<inbound_token>@<INBOUND_DOMAIN>` (lib/inbound.ts).
   INBOUND_MAILBOX: z.string().default("vault"),
