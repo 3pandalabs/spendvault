@@ -144,18 +144,18 @@ Service providers (not "sharing"): Hetzner (hosting, Germany), Cloudflare (web, 
 - SpendVault is **not a lender**, does **not hold or move money** (saving rules only keep a tally; the user moves money themselves) and takes **no payments in the app**. Partner offers link to the partner's own site; we may earn a commission.
 - Licence/registration documents: not applicable (no regulated financial activity).
 
-### Mismatches between /privacy and reality (fix before submitting)
+### /privacy checked against reality (fixed 2026-12-03, same PR)
 
-1. **Email provider:** /privacy section 6 names Google (Gmail) as the sender with Resend as fallback. Since 2026-11-28 SMTP_* are deleted from api+worker, so mail goes through the org mailer (Resend, with **AWS SES** overflow). Google should come out of section 6 (or be marked unused), Resend becomes the main sender, and Amazon Web Services (SES) must be added.
-2. **"Banks and the GLBA"** (section 9) says "we have no access to your bank or card accounts" and "we get financial data only from what you forward or upload". That contradicts the optional Stripe Financial Connections bank linking (read-only access to transactions and balances). Reword to "read-only, only if you connect a bank".
-3. **Deletion timing:** /delete-account says deletion is immediate and backups roll off within 30 days; /privacy section 8 says data is deleted "within 30 days" of account deletion plus up to 30 more days for backups. The code deletes immediately (`DELETE /me`), so /privacy could say the same.
+1. **Email provider:** section 6 now names Resend as the sender and Amazon Web Services (SES) as overflow (Gmail SMTP was removed 2026-11-28).
+2. **"Banks and the GLBA":** now says we can't move money and get read-only transactions/balances only if you link an account.
+3. **Deletion timing:** section 8 now says deleted immediately (bank connections cancelled first), backups roll off within 30 days, matching /delete-account and `DELETE /me`.
 4. The previous Data safety draft missed the optional phone number (WhatsApp link) and bank account metadata; both are in the table above.
 
 Other App content answers: Ads = **no ads**; target audience = **18+ only** (not designed for children; /privacy section 11); not a news app; government app = no; health = no; content rating = IARC questionnaire (no violence, no gambling, no chat; shares no location; note that a user can choose to share transactions with household members and give an accountant read-only access, which some questionnaire versions count as "users can share information"); app access = restricted (sign-in needed), give reviewers a demo login with fabricated data.
 
 ## Manual checklist for Anil (Play Console)
 
-0. **Before review:** fix the /privacy mismatches listed above and deploy the web app, and set up the reviewer demo account.
+0. **Before review:** make sure the web app with the /privacy fixes is deployed, and set up the reviewer demo account.
 1. **Create app:** "SpendVault by 3PandaLabs", App, Free, default language English (US); accept declarations.
 2. **App content:** privacy policy URL, account deletion URL, ads = no, app access (provide a demo login with fabricated data for reviewers, as RsvpVault did), target audience 18+, **IARC content rating questionnaire**, financial features declaration, **Data safety** (from the table above).
 3. **Store listing:** paste the short/full description, upload icon, feature graphic and screenshots (no prices).
