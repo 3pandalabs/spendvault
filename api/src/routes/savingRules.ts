@@ -13,12 +13,16 @@ import { isCategory } from "../lib/categories.js";
 import { invalid, notFound } from "../lib/errors.js";
 import { MAX_SAVING_RULES, PAYDAY_DEFAULT_MIN, PAYDAY_MAX_PCT, PER_PURCHASE_MAX } from "../lib/insights/savingRules.js";
 import { toDbAmount, toNum } from "../lib/money.js";
-import { loadSavingRules, settleSavingRules, userBasicsRow } from "../lib/toolsDb.js";
+import { loadSavingRuleHits, loadSavingRules, settleSavingRules, userBasicsRow } from "../lib/toolsDb.js";
+import { addDays, daysBetween } from "../lib/insights/util.js";
 import { todayFor } from "../lib/userTime.js";
 
 const UUID = z.string().uuid();
 const amountNum = z.number().finite().min(0).max(1e9);
 const matchText = z.string().trim().max(60);
+/** GET /saving-rules/hits window: default 90 days back from `to`, at most 400. */
+const HITS_DEFAULT_DAYS = 90;
+const HITS_MAX_DAYS = 400;
 
 async function basics(userId: string) {
   const u = await userBasicsRow(userId);
@@ -142,6 +146,20 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
     if (!del.length) throw notFound();
     return reply.code(204).send();
   });
+
+  const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+  app.get(
+    "/saving-rules/hits",
+    { preHandler: requireAuth, schema: { querystring: z.object({ from: ymd.optional(), to: ymd.optional() }).strict() } },
+    async (req) => {
+      const userId = req.userId!;
+      const { currency, today } = await basics(userId);
+      const to = req.query.to ?? today;
+      const from = req.query.from ?? addDays(to, -HITS_DEFAULT_DAYS);
+      if (from > to || daysBetween(from, to) > HITS_MAX_DAYS) throw invalid("invalid_range");
+      return loadSavingRuleHits(userId, currency, today, from, to);
+    },
+  );
 
   app.post("/saving-rules/settle", { preHandler: requireAuth, schema: { body: z.object({ goalId: UUID }).strict() } }, async (req) => {
     const userId = req.userId!;

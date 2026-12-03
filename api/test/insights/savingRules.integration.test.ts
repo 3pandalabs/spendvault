@@ -138,6 +138,24 @@ describe("saving rules routes", () => {
     expect(b.owedByGoal[0].owed).toBe(8);
   });
 
+  it("hits lists each earning transaction (newest first) and matches the stats; scoped; range checked", async () => {
+    const res = await app.inject({ method: "GET", url: "/saving-rules/hits", headers: alice.auth });
+    expect(res.statusCode).toBe(200);
+    const h = res.json() as { currency: string; from: string; to: string; items: Array<{ transactionId: string; ruleId: string; goalId: string; amount: number; postedOn: string; merchant: string; txnAmount: number }> };
+    expect(h).toMatchObject({ currency: "USD", to: today, from: addDays(today, -90) });
+    expect(h.items.map((i) => [i.postedOn, i.amount, i.txnAmount, i.merchant, i.ruleId, i.goalId])).toEqual([
+      [today, 4, 30, "DoorDash", ruleId, aliceGoal],
+      [addDays(today, -40), 4, 30, "DoorDash", ruleId, aliceGoal],
+    ]);
+    const narrow = (await app.inject({ method: "GET", url: `/saving-rules/hits?from=${today}&to=${today}`, headers: alice.auth })).json();
+    expect(narrow.items).toHaveLength(1);
+    expect((await app.inject({ method: "GET", url: "/saving-rules/hits", headers: bob.auth })).json().items).toEqual([]);
+    const bad = await app.inject({ method: "GET", url: `/saving-rules/hits?from=${today}&to=${addDays(today, -1)}`, headers: alice.auth });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toBe("invalid_range");
+    expect((await app.inject({ method: "GET", url: `/saving-rules/hits?from=${addDays(today, -500)}&to=${today}`, headers: alice.auth })).statusCode).toBe(400);
+  });
+
   it("settle records a rules contribution and zeroes what's owed; a second settle is 400", async () => {
     const res = await app.inject({ method: "POST", url: "/saving-rules/settle", headers: alice.auth, payload: { goalId: aliceGoal } });
     expect(res.statusCode).toBe(200);

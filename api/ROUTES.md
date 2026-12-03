@@ -287,6 +287,7 @@ Rules that turn the user's own spending into saving. **SpendVault never moves mo
 - `POST /saving-rules` `{ goalId, kind, match?, category?, minAmount?, amount }` → 201 same body as GET (max 10 rules; 400 `too_many_rules`; 400 `match_or_category_required`, `invalid_amount`, `invalid_rule_category`; other user's goal → 404)
 - `PATCH /saving-rules/:id` `{ active?, amount?, minAmount?: number|null, match?: string|null, category?: string|null }` → same body as GET (kind and goal are fixed)
 - `DELETE /saving-rules/:id` → 204
+- `GET /saving-rules/hits?from=YYYY-MM-DD&to=YYYY-MM-DD` (default `to` = today, `from` = `to` − 90 days; `from` > `to` or > 400 days → 400 `invalid_range`) → `{ currency, from, to, items: Array<{ transactionId, ruleId, goalId, amount, postedOn, merchant, txnAmount }> }`: every transaction posted in the window that earns something for one of the caller's rules (active or paused), `amount` = what it earned, `txnAmount` = the transaction's amount; newest first. A transaction can appear once per rule it hits. Same matching as the stats (`insights/savingRules.ts` `ruleHits`, the single source); PennyVault's Activity page reads this instead of copying the rules.
 - `POST /saving-rules/settle` `{ goalId }` → same body as GET after recording the owed amount as a contribution (`note: "From saving rules"`, `source: "rules"`, dated today); 400 `nothing_owed` when owed ≤ 0; other user's goal → 404
 - Weekly/monthly digest: one extra line "You owe your goals $X from your saving rules" (link `/goals`) when the total owed > 0.
 

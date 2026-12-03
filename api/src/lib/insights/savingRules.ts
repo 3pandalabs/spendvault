@@ -52,6 +52,9 @@ export type SavingRulesResult = {
 
 export type Streak = { current: number; best90: number; through: string | null };
 
+/** One transaction counting toward one rule (GET /saving-rules/hits; the stats are built from these). */
+export type RuleHit = { transactionId: string; ruleId: string; goalId: string; amount: number; postedOn: string; merchant: string; txnAmount: number };
+
 /** Monday of `today`'s week. */
 export function weekStart(today: string): string {
   const w = new Date(`${today}T00:00:00Z`).getUTCDay();
@@ -73,6 +76,28 @@ export function ruleEarns(rule: SavingRuleInput, t: Txn, isIncome: boolean): num
   return round2((t.amount * rule.amount) / 100);
 }
 
+/**
+ * Every (transaction, rule) pair that earns something: base currency, posted on/after
+ * the rule's start and not after today. The single source of rule matching: the stats
+ * and owed amounts are sums of these, and PennyVault reads them (no copy of the logic).
+ * Newest first, then rule order.
+ */
+export function ruleHits(rules: readonly SavingRuleInput[], txns: readonly Txn[], currency: string, today: string): RuleHit[] {
+  const rows = usable(txns, currency).filter((t) => t.postedOn <= today);
+  const income = new Set(incomeTxns(rows).map((t) => t.id));
+  const out: RuleHit[] = [];
+  for (const r of rules) {
+    for (const t of rows) {
+      if (t.postedOn < r.startsOn) continue;
+      const e = ruleEarns(r, t, income.has(t.id));
+      if (e === null) continue;
+      out.push({ transactionId: t.id, ruleId: r.id, goalId: r.goalId, amount: e, postedOn: t.postedOn, merchant: t.merchant, txnAmount: t.amount });
+    }
+  }
+  const order = new Map(rules.map((r, i) => [r.id, i]));
+  return out.sort((a, b) => b.postedOn.localeCompare(a.postedOn) || a.transactionId.localeCompare(b.transactionId) || order.get(a.ruleId)! - order.get(b.ruleId)!);
+}
+
 export function computeSavingRules(
   rules: readonly SavingRuleInput[],
   txns: readonly Txn[],
@@ -80,25 +105,19 @@ export function computeSavingRules(
   currency: string,
   today: string,
 ): SavingRulesResult {
-  const rows = usable(txns, currency).filter((t) => t.postedOn <= today);
-  const income = new Set(incomeTxns(rows).map((t) => t.id));
   const monday = weekStart(today);
   const stats = new Map<string, RuleStats>();
-  for (const r of rules) {
-    const s: RuleStats = { hitsThisWeek: 0, earnedThisWeek: 0, hits: 0, earned: 0 };
-    for (const t of rows) {
-      if (t.postedOn < r.startsOn) continue;
-      const e = ruleEarns(r, t, income.has(t.id));
-      if (e === null) continue;
-      s.hits += 1;
-      s.earned += e;
-      if (t.postedOn >= monday) {
-        s.hitsThisWeek += 1;
-        s.earnedThisWeek += e;
-      }
+  for (const r of rules) stats.set(r.id, { hitsThisWeek: 0, earnedThisWeek: 0, hits: 0, earned: 0 });
+  for (const h of ruleHits(rules, txns, currency, today)) {
+    const s = stats.get(h.ruleId)!;
+    s.hits += 1;
+    s.earned += h.amount;
+    if (h.postedOn >= monday) {
+      s.hitsThisWeek += 1;
+      s.earnedThisWeek += h.amount;
     }
-    stats.set(r.id, { ...s, earned: round2(s.earned), earnedThisWeek: round2(s.earnedThisWeek) });
   }
+  for (const [id, s] of stats) stats.set(id, { ...s, earned: round2(s.earned), earnedThisWeek: round2(s.earnedThisWeek) });
 
   const goalIds = [...new Set(rules.map((r) => r.goalId))];
   const owedByGoal = goalIds.map((goalId) => {
