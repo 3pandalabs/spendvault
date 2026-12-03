@@ -18,7 +18,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
 - `POST /auth/password-reset/confirm` `{ token, password }` → 204; 400 `invalid_or_expired_token`
 
 `AuthResponse = { accessToken, refreshToken, user: User }`
-`User = { id, email, displayName, baseCurrency, alertEmails, deleteOriginals, monthlyBudget: number|null, timezone: string|null, digestWeekly: boolean, digestMonthly: boolean, pennyvaultNudge: boolean, businessMode: boolean, businessName: string|null, createdAt }`
+`User = { id, email, displayName, baseCurrency, alertEmails, deleteOriginals, monthlyBudget: number|null, timezone: string|null, digestWeekly: boolean, digestMonthly: boolean, pennyvaultNudge: boolean, pennyvaultPush: boolean, businessMode: boolean, businessName: string|null, createdAt }`
 `timezone` = the browser's IANA zone (the web app sends it); it decides "today" for card dues, return windows, digests and month boundaries. null → by currency (INR → Asia/Kolkata, else America/New_York). `lib/userTime.ts`.
 
 ## Me / setup
@@ -29,7 +29,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
     whatsapp: { available: boolean, linkedPhone: string|null, number: string|null },
     setup: { hasDocuments: boolean, hasPasswords: boolean, forwardingConfirmed: boolean },
     llmEnabled: boolean,
-    features: { household: boolean, deals: boolean },  // HOUSEHOLD_ENABLED (on unless "false"); DEALS_ENABLED (off unless "on")
+    features: { household: boolean, deals: boolean, push: boolean },  // HOUSEHOLD_ENABLED (on unless "false"); DEALS_ENABLED (off unless "on"); push = VAPID keys set (0015)
     household: { id, name, memberCount }|null,
     accountantClients: number,             // businesses that gave this user read-only accountant access (0006)
     plan: "free"|"plus",                   // effective plan: always "plus" while BILLING=off (0004)
@@ -38,7 +38,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
       features: Record<PlusFeature, boolean>, limits: { budgets: number|null, goals: number|null } }
   }
   ```
-- `PATCH /me` `{ displayName?, alertEmails?, deleteOriginals?, baseCurrency? ("USD"|"INR"), monthlyBudget?: number|null, timezone?: string|null, digestWeekly?: boolean, digestMonthly?: boolean, pennyvaultNudge?: boolean, businessMode?: boolean, businessName?: string|null (≤ 80), dealsHidden?: boolean, dealsZip?: string|null (5 digits) }` → `Me` (`monthlyBudget` 0/null clears it; an unknown `timezone` → 400)
+- `PATCH /me` `{ displayName?, alertEmails?, deleteOriginals?, baseCurrency? ("USD"|"INR"), monthlyBudget?: number|null, timezone?: string|null, digestWeekly?: boolean, digestMonthly?: boolean, pennyvaultNudge?: boolean, pennyvaultPush?: boolean, businessMode?: boolean, businessName?: string|null (≤ 80), dealsHidden?: boolean, dealsZip?: string|null (5 digits) }` → `Me` (`monthlyBudget` 0/null clears it; an unknown `timezone` → 400)
 - `DELETE /me` `{ password }` → 204. Cancels any Stripe subscription (best effort), leaves any household, then deletes the user and ALL their data (cascade). 401 `invalid_credentials`.
 - `GET /me/export` → `{ transactions: Transaction[], accounts: Account[], alerts: Alert[], receipts: Array<Receipt & { items: ReceiptItem[] }>, splits, refunds, goals, savingRules, habitLogs, detectedMoveDecisions, categoryRules, calculatorScenarios }` (0014 adds each goal's `account`, rules' `maxPerDay`, `habitLogs: Array<{ ruleId, date }>`, `detectedMoveDecisions: Array<{ moveId, goalId, decision, amount, transactionIds, createdAt }>`) (JSON download of everything parsed; always free)
 - `GET /me/export/transactions.csv` → `text/csv` (UTF-8 BOM, CRLF): `date, merchant, description, category, amount, direction, signed_amount, currency, account, source, tags, note, receipt_id, transaction_id` (non-superseded, newest first). Text cells starting with `= + - @` get a leading `'` (no formula injection).
@@ -264,20 +264,20 @@ A watch is matched to a credit from the same merchant (fuzzy), same currency, 2 
 - `DELETE /refunds/:id` → 204 (undo "returned")
 
 ## Savings goals (0003)
-`Goal = { id, name, emoji: string|null, template: GoalTemplate|null, targetAmount, targetDate: string|null, currency, createdAt, perWeekNeeded: number|null, onTrack: boolean|null, account: GoalAccount|null, progress: { saved, remaining, progress (0..1), monthsLeft: number|null, monthlyNeeded: number|null, recentMonthlyPace, status: "done"|"on_track"|"behind"|"overdue"|"no_date" }, contributions: Array<{ id, amount, contributedOn, note, source: "rules"|"detected"|null, createdAt }> }`
+`Goal = { id, name, emoji: string|null, template: GoalTemplate|null, targetAmount, targetDate: string|null, currency, shared: boolean, createdAt, perWeekNeeded: number|null, onTrack: boolean|null, account: GoalAccount|null, progress: { saved, remaining, progress (0..1), monthsLeft: number|null, monthlyNeeded: number|null, recentMonthlyPace, status: "done"|"on_track"|"behind"|"overdue"|"no_date" }, contributions: Array<{ id, amount, contributedOn, note, source: "rules"|"detected"|"member"|null, contributor: { userId, displayName }|null, createdAt }> }`
 `GoalAccount = { label, institutionKey: string|null, url: string|null, linkedAccountId: string|null, since }` (0014): where the user keeps this goal's money, at most one per goal. `label` = 1..60 characters (trimmed); `institutionKey` ≤ 40 characters (a `lib/institutions.ts` key or the user's own short name; free text, not checked against the registry); `url` = an `https://` URL (≤ 300, no user/password part; anything else → 400 `invalid_url`), shown as a link, never fetched by us; `linkedAccountId` = one of the caller's `accounts` (another user's or unknown id → 404; deleting that account later sets it to null). `since` = the user's today when the account was first set or when `linkedAccountId` changed (detected moves only look at rows on/after it). Recording it never moves money.
 `GoalTemplate = "emergency"|"vacation"|"holidays"|"car"|"home"|"other"` (0013; a label for the UI, no behaviour). `emoji` = ≤ 8 characters (code points), trimmed; "" → null.
 monthsLeft counts the current month; monthlyNeeded = remaining / monthsLeft; on track = average of the last 3 months' contributions ≥ monthlyNeeded (`insights/goals.ts`). Manual contributions only (negative = withdrawal).
 Weekly pace (0013, `insights/goals.ts` `weeklyPace`): weeksLeft = ceil((days from today to targetDate, both included) / 7). `perWeekNeeded` = remaining / weeksLeft, rounded to cents; null without a targetDate, when the goal is done, or when the target date has passed. `onTrack` = (Σ contributions dated in the last 56 days, today included) / 8 ≥ perWeekNeeded; true when done, false when the target date has passed and it isn't done, null without a targetDate.
 - `GET /goals` → `{ currency, items: Goal[] }`
 - `POST /goals` `{ name, targetAmount > 0, targetDate?: string|null, startingAmount?, emoji?: string|null, template?: GoalTemplate|null, account?: GoalAccountInput|null }` → 201 `Goal` (max 20 goals; 400 `too_many_goals`)
-- `PATCH /goals/:id` `{ name?, targetAmount?, targetDate?, emoji?: string|null, template?: GoalTemplate|null, account?: GoalAccountInput|null }` → `Goal` (`account` left out = unchanged; `null` = removed; an object replaces the whole account)
+- `PATCH /goals/:id` `{ name?, targetAmount?, targetDate?, emoji?: string|null, template?: GoalTemplate|null, account?: GoalAccountInput|null, shared?: boolean }` → `Goal` (`account` left out = unchanged; `null` = removed; an object replaces the whole account. `shared: true` needs the caller to be in a household: 400 `not_in_household`; see "Shared goals" under Household, 0015)
   `GoalAccountInput = { label, institutionKey?: string|null, url?: string|null, linkedAccountId?: string|null }` (0014; validated as in `GoalAccount`)
 - `DELETE /goals/:id` → 204
 - `POST /goals/:id/contributions` `{ amount ≠ 0, contributedOn?, note? }` → 201 `Goal`
 - `DELETE /goals/:id/contributions/:cid` → `Goal`
 
-Contributions also carry `source: "rules"|"detected"|null` ("rules" = recorded by `POST /saving-rules/settle`, 0011; "detected" = a detected move the user confirmed, `POST /saving-rules/detected-moves/:moveId/confirm`, 0014).
+Contributions also carry `source: "rules"|"detected"|"member"|null` ("rules" = recorded by `POST /saving-rules/settle`, 0011; "detected" = a detected move the user confirmed, `POST /saving-rules/detected-moves/:moveId/confirm`, 0014; "member" = added by a household member to a shared goal, 0015, with `contributor` = that member; `contributor` is null otherwise, and its `displayName` is "Former member" once that account is deleted). The owner can delete a member's contribution with `DELETE /goals/:id/contributions/:cid`; the member can't.
 
 ## Saving rules (0011)
 Rules that turn the user's own spending into saving. **SpendVault never moves money**: the app keeps a tally ("you owe your goal $X"), the user moves the money in their own bank and taps "I moved it" (settle), which records an ordinary goal contribution marked `source: "rules"`. Free feature (not in `FEATURE_PLANS`); works for statement, CSV, manual and bank-linked rows alike. Pure math in `insights/savingRules.ts`.
@@ -332,9 +332,38 @@ Percent fields (`payday`, `percent_of_purchase`, `refund`) are the same everywhe
 Opt-in email (`pennyvaultNudge`, default false, `PATCH /me`). Free (not Plus-gated). Sent by the worker's hourly sweep on Sunday from 5pm in the user's time zone, at most once per week: `users.last_pennyvault_nudge` holds the week's Monday and is claimed before sending (the same claim as the digests). The amount = Σ `stats.earnedThisWeek` over the user's rules (Monday..Sunday: the same hits as `GET /saving-rules`); nothing is sent when it is ≤ 0 (the week stays claimed). Copy: "Your saving rules add up to $X this week. Move it to your goal account when you're ready.", link https://pennyvault.3pandalabs.com/app, plus a turn-off link. SpendVault never moves the money.
 - `GET /pennyvault-nudge/off?t=<token>` (no auth; the link in the email) → 200 `text/html` "turned off" page after setting `pennyvaultNudge = false`; a bad/forged token → 400 `text/html`. `POST` the same URL does the same (one-click). `t` = AES-GCM of the user id with `DATA_KEY` (base64url, no expiry), so the URL never shows the id. The link is built on `API_ORIGIN` (default `https://api.spendvault.3pandalabs.com`).
 
+## Web push (0015, PennyVault)
+On only when `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are all set (`Me.features.push`); otherwise every route below → 404 and nothing is sent. Web Push = RFC 8291 `aes128gcm` payload encryption + RFC 8292 VAPID (ES256 JWT, 12 h), node crypto only (`lib/push/webPush.ts`). A subscription the push service answers 404/410 for is deleted.
+- `GET /push/vapid-public-key` (no auth) → `{ publicKey }` (base64url, the uncompressed P-256 point the browser's `applicationServerKey` wants)
+- `POST /push/subscriptions` `{ endpoint (https URL ≤ 1000), keys: { p256dh (base64url, 65-byte P-256 point), auth (base64url, 16 bytes) } }` → 201 `{ ok: true }` (upsert by endpoint: a browser that was subscribed by another account moves to the caller; ≤ 10 per user, the oldest is dropped; bad keys → 400 `invalid_subscription`)
+- `DELETE /push/subscriptions` `{ endpoint }` → 204 (the caller's subscription only; anyone else's or unknown → 404)
+
+Sends (opt-in: `PATCH /me { pennyvaultPush: true }`, default false; needs ≥ 1 subscription), from the worker's hourly sweep. Payload = JSON `{ title, body, url: "https://pennyvault.3pandalabs.com/app", tag }`, encrypted to the browser. Logs ids and counts only.
+- Weekly total: the same moment and amount as the PennyVault weekly nudge email (Sunday from 5pm local, Σ `earnedThisWeek`, nothing when ≤ 0), with its own claim column `users.last_push_weekly` (the week's Monday, claimed before sending). Body: "Your saving rules add up to $X this week. Move it to your goal account when you're ready."
+- Streak at risk: from 6pm local, when the no-spend streak (`GET /saving-rules` `streak.current`) is ≥ 3 and no discretionary spend debit dated today has shown up yet (today can still keep it going). At most once per day: `users.last_push_streak` = today's date, claimed before sending. Body: "Your N-day no-spend streak is still going. Keep tonight spend-free to keep it."
+
+## Friend challenges (0015, PennyVault, opt-in)
+A small, time-boxed challenge between friends. Others only ever see a member's display name, an integer percent (0–100) and done/not done: never dollars, merchants, categories, rules or goal names. Progress is computed server-side from each member's OWN data. Free.
+`ChallengeKind = "no_spend_days"|"rule_hits"|"goal_percent"`
+- `no_spend_days`: days in [startsOn, min(endsOn, through)] with no discretionary spend debit (the no-spend streak's definition; `through` = min(yesterday, newest transaction date); frozen weeks count as spend-free). `target` 1..the challenge's length in days.
+- `rule_hits`: the member's saving-rule hits (`ruleHits`, the single matcher) dated in [startsOn, endsOn]. `target` 1..1000.
+- `goal_percent`: the member's chosen goal's progress (saved / target, %). `target` 1..100 (percent of the goal). Each member picks one of their OWN goals (`goalId` on create / join); a deleted goal → 0.
+percent = min(100, floor(100 × value / target)); `done` = value ≥ target.
+`Challenge = { id, name, kind, target, startsOn, endsOn, isOwner: boolean, status: "upcoming"|"active"|"ended", members: Array<{ memberId, displayName, isMe, isOwner, percent: number, done: boolean }>, invitedCount: number, invites: Array<{ memberId, email }>|null, createdAt }` (`members` = joined only; `invites` = pending invite emails, owner only, else null)
+- `POST /challenges` `{ name (1–60), kind, target, startsOn?: date (default today; today..today+30), endsOn: date (≥ startsOn, ≤ startsOn + 90 days), emails: string[] (0–10, not the caller's own), goalId?: uuid (required for goal_percent, the caller's own goal) }` → 201 `Challenge`. Invite emails go out through `lib/mailer.ts` with a join link `https://pennyvault.3pandalabs.com/challenges/join?t=<token>` (token random, stored as sha256; valid until endsOn). The email names the inviter, the challenge name and kind: no amounts. ≤ 20 invite emails per user per 24 h (429 `invite_limit_reached`); ≤ 10 challenges owned (400 `too_many_challenges`); 400 `invalid_target` / `invalid_dates` / `goal_required` / `cannot_invite_self`; another user's goal → 404.
+- `POST /challenges/join` `{ token, goalId?: uuid }` → `Challenge` (explicit; the signed-in user's email must equal the invited one: 409 `wrong_account`; unknown/used/ended → 400 `invalid_or_expired_token`; goal_percent needs the caller's own `goalId` → 400 `goal_required`, someone else's → 404; already a member → 409 `already_member`)
+- `GET /challenges` → `{ items: Challenge[] }` (challenges the caller joined or owns, newest first)
+- `GET /challenges/:id` → `Challenge` (joined members only; anyone else → 404)
+- `POST /challenges/:id/leave` → 204 (deletes the caller's member row, so their progress is gone from the challenge; the owner can't leave: 400 `owner_must_delete`; not a member → 404)
+- `DELETE /challenges/:id` → 204 (owner only; deletes the challenge and every member row; anyone else → 404)
+
+## Habit coach (0015, PennyVault)
+Short habit and behaviour tips about the caller's OWN saving rules, streak and goals. Same model and client as Ask (`ANTHROPIC_MODEL`, `lib/ask/*`), with its own fixed read-only tools (`coach_rules`, `coach_streak`, `coach_goals`, `coach_hits_summary`; Zod `.strict()`, bound to the caller server-side, no merchants). The system prompt refuses products, banks or other institutions, securities, investing, crypto, loans, taxes and any "you can afford" / "you should spend" amount; a refusal (a server-side pre-check, the model's refusal marker, a model refusal stop, or a forbidden word in the answer) returns the fixed redirect "I can only help with your saving habits: your rules, your streak and your goals. Try asking how to keep your streak going or reach a goal sooner." Free; 10 questions / user / rolling 24 h, separate from Ask (`ask_usage.feature = 'coach'`, tokens only, never text).
+- `POST /coach` `{ question (2–500 chars) }` → `{ answer, refused: boolean, usage: { used, limit } }`. 503 `llm_unavailable` without `ANTHROPIC_API_KEY`; 429 `coach_limit_reached`; 502 `coach_failed`. A pre-check refusal doesn't call the model and doesn't count.
+
 ## Ask SpendVault (0003)
 Claude (`ANTHROPIC_MODEL`) answers questions about the caller's OWN data via a short tool loop (`lib/ask/*`). The tools are fixed and parameterized (`spending_summary`, `find_transactions`, `receipt_items`, `subscriptions`, `card_dues`, `budgets`, `savings_goals`), every read is bound to the caller's user id server-side (`ask/db.ts`), inputs are Zod-validated (unknown fields rejected, ranges ≤ 3 years, ≤ 25 rows). No free SQL, no household or other users' data. Aggregated tool results (totals, merchants, dates, amounts) are sent to Anthropic; we store only token usage (`ask_usage`), never the question or answer.
-- `GET /ask/usage` → `{ available: boolean, used, limit }` (rolling 24 h)
+- `GET /ask/usage` → `{ available: boolean, used, limit }` (rolling 24 h; Ask questions only: since 0015 coach questions are counted separately)
 - `POST /ask` `{ question (2–500 chars), history?: Array<{ role: "user"|"assistant", text }> (last 6 used) }` → `{ answer, toolsUsed: string[], usage: { used, limit } }`. 503 `llm_unavailable` without `ANTHROPIC_API_KEY`; 429 `ask_limit_reached` after 20 questions in 24 h; 502 `ask_failed`.
 
 ## Digests (0003)
@@ -348,7 +377,13 @@ Members read each other's transactions in combined views (`GET /dashboard`/`GET 
 - `DELETE /household/invites/:id` → 204
 - `GET /household/join?token=` → `{ valid, code: null|"invalid_or_expired_token"|"wrong_account"|"already_in_household", householdName, invitedBy, email }`
 - `POST /household/join` `{ token }` → `{ household }` (the signed-in user's email must equal the invited one; 400 `invalid_or_expired_token`; 409 `wrong_account`/`already_in_household`)
-- `DELETE /household/members/me` → 204 (leave; the last member leaving deletes the household; ownership passes to the oldest member)
+- `DELETE /household/members/me` → 204 (leave; the last member leaving deletes the household; ownership passes to the oldest member). 0015: the leaver's goals go back to `shared: false`, and they lose access to the others' shared goals at once (every shared-goal read checks CURRENT membership).
+
+### Shared goals (0015, opt-in)
+A goal owner can share one of their goals with their household (`PATCH /goals/:id { shared: true }`, owner only; other users' goals → 404). Members see ONLY the goal's name, emoji, target, target date, progress and contributions (amount, date, which member): never the owner's saving rules, transactions, notes or anything else. Access = the goal is `shared` AND its owner and the caller are in the same household right now (and `HOUSEHOLD_ENABLED`); otherwise 404. Uses the existing household membership + join flow; there is no separate invite.
+`HouseholdGoal = { id, owner: { userId, displayName, isMe }, name, emoji: string|null, targetAmount, targetDate: string|null, currency, progress: Goal["progress"], contributions: Array<{ id, amount, contributedOn, member: { userId, displayName }|null }> }` (`member` = who added it: the owner for their own contributions, else the contributing member; null for a deleted account; newest first, ≤ 50)
+- `GET /household/goals` → `{ items: HouseholdGoal[] }` (every shared goal in the caller's household, the caller's own included; `{ items: [] }` outside a household)
+- `POST /household/goals/:id/contributions` `{ amount (> 0, ≤ 1,000,000), date?: YYYY-MM-DD (default today, not in the future), note?: string ≤ 120 }` → 201 `HouseholdGoal`. Recorded on the owner's goal with `source = "member"` and `contributor_id` = the caller (on the caller's own goal it is an ordinary contribution, `source` null). Not shared / not in the caller's household → 404; a future date → 400 `invalid_date`. The note is shown to the goal owner only.
 
 ## Receipts
 A receipt is a `documents` row with `kind = "receipt"` plus a `receipts` row and its `receipt_items`. The original photo/PDF/text is the document's AES-256-GCM `content_enc` (DATA_KEY) with the same retention rule as statements: deleted after a successful AI read when `deleteOriginals` is on; kept while pending/failed or when the user typed the total in.
