@@ -34,6 +34,9 @@ export default function DeleteAccountPage() {
           <li>Your account, settings and forwarding address.</li>
           <li>All documents and emails you sent us, and every transaction, account and alert extracted from them.</li>
           <li>Saved PDF passwords and your WhatsApp link.</li>
+          <li>Linked bank connections: we ask the provider (Stripe) to end our access first, then delete them.</li>
+          <li>Your goals and their contributions, your saving rules and your streak data.</li>
+          <li>Your PennyVault data, since PennyVault uses the same account.</li>
         </UL>
         <p>Deletion is immediate in the app. Encrypted backups roll off within 30 days. See the <A href="/privacy">Privacy Policy</A>.</p>
       </Section>
