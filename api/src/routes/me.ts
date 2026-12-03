@@ -30,6 +30,7 @@ import { num, toDbAmount, toNum } from "../lib/money.js";
 import { clientCount } from "../lib/business/db.js";
 import { goalAccountView } from "../lib/toolsDb.js";
 import { pushEnabled } from "../lib/push/db.js";
+import { inUsBounds, PLACE_MAX, round2coord } from "../lib/insights/weather.js";
 
 function csvReply(reply: FastifyReply, filename: string, csv: string) {
   return reply
@@ -76,6 +77,8 @@ async function meView(u: UserRow) {
     household: await householdSummary(u.id),
     // Businesses that shared read-only access with this user (the "Viewing <business>" switcher).
     accountantClients: await clientCount(u.id),
+    // 0016: place for weather saving rules.
+    weatherLocation: u.weatherLat !== null && u.weatherLon !== null ? { lat: num(u.weatherLat), lon: num(u.weatherLon), place: u.weatherPlace ?? "" } : null,
   };
 }
 
@@ -136,15 +139,26 @@ export async function meRoutes(fastify: FastifyInstance) {
             // 0007 Better deals: hide the feature; optional US ZIP for regional offers
             dealsHidden: z.boolean(),
             dealsZip: z.string().regex(/^\d{5}$/, "5-digit ZIP").nullable(),
+            // 0016 weather saving rules (US only)
+            weatherLocation: z
+              .object({ lat: z.number().finite().min(-90).max(90), lon: z.number().finite().min(-180).max(180), place: z.string().trim().min(1).max(PLACE_MAX) })
+              .strict()
+              .nullable(),
           })
           .partial()
           .strict(),
       },
     },
     async (req, reply) => {
-      const { monthlyBudget, businessName, ...rest } = req.body;
+      const { monthlyBudget, businessName, weatherLocation, ...rest } = req.body;
+      if (weatherLocation && !inUsBounds(round2coord(weatherLocation.lat), round2coord(weatherLocation.lon))) return reply.code(400).send({ error: "unsupported_location", code: "VALIDATION" });
       const patch = {
         ...rest,
+        ...(weatherLocation !== undefined
+          ? weatherLocation === null
+            ? { weatherLat: null, weatherLon: null, weatherPlace: null }
+            : { weatherLat: round2coord(weatherLocation.lat).toFixed(2), weatherLon: round2coord(weatherLocation.lon).toFixed(2), weatherPlace: weatherLocation.place }
+          : {}),
         ...(businessName !== undefined ? { businessName: businessName ? businessName : null } : {}),
         ...(monthlyBudget !== undefined ? { monthlyBudget: monthlyBudget ? toDbAmount(monthlyBudget) : null } : {}),
       };
@@ -244,7 +258,7 @@ export async function meRoutes(fastify: FastifyInstance) {
         account: goalAccountView(g),
         contributions: contribRows.filter((c) => c.goalId === g.id).map((c) => ({ amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, source: c.source })),
       })),
-      savingRules: savingRuleRows.map((r) => ({ goalId: r.goalId, kind: r.kind, match: r.match, category: r.category, minAmount: toNum(r.minAmount), amount: num(r.amount), active: r.active, startsOn: r.startsOn, maxPerDay: r.maxPerDay ?? null })),
+      savingRules: savingRuleRows.map((r) => ({ goalId: r.goalId, kind: r.kind, match: r.match, category: r.category, minAmount: toNum(r.minAmount), amount: num(r.amount), active: r.active, startsOn: r.startsOn, maxPerDay: r.maxPerDay ?? null, condition: r.condition ?? null, threshold: toNum(r.threshold) })),
       habitLogs: habitLogRows.map((l) => ({ ruleId: l.ruleId, date: l.loggedOn })),
       detectedMoveDecisions: decisionRows.map((d) => ({ moveId: d.moveId, goalId: d.goalId, decision: d.decision, amount: num(d.amount), transactionIds: d.transactionIds, createdAt: d.createdAt.toISOString() })),
       categoryRules: ruleRows.map((r) => ({ merchant: r.merchant, category: r.category })),

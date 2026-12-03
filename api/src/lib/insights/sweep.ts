@@ -21,6 +21,7 @@ import { loadCardDues, loadReturnAlertReceipts, savingRulesOwedTotal, syncRefund
 import { hourIn, todayFor, userTimeZone } from "../userTime.js";
 import { sendPennyNudges } from "../pennyNudgeSend.js";
 import { sendPennyPushes } from "../push/db.js";
+import { recordWeatherDays } from "../weather/record.js";
 
 const HOUR = 3_600_000;
 const log = (msg: string, fields: Record<string, string | number> = {}) =>
@@ -257,6 +258,13 @@ export async function runInsightsSweepOnce(): Promise<{ users: number; created: 
     await sendPennyPushes(); // 0015, opt-in web push (no-op without VAPID keys)
   } catch (err) {
     log("pennyvault pushes failed", { error: String(err).slice(0, 200) });
+  }
+  try {
+    // 0016 weather saving rules: yesterday's NWS observations per point. Last: it paces
+    // its requests (1 s apart), so it must not delay the emails above.
+    await recordWeatherDays();
+  } catch (err) {
+    log("weather days failed", { error: String(err).slice(0, 200) });
   }
   return { users: active.rows.length, created };
 }

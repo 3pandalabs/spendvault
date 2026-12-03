@@ -73,6 +73,10 @@ export const users = pgTable("users", {
   // 0007: Better deals (lib/deals). Hidden = the user turned the feature off; ZIP optional (NULL = nationwide only).
   dealsHidden: boolean("deals_hidden").notNull().default(false),
   dealsZip: text("deals_zip"),
+  // 0016: place for `weather` saving rules (rounded to 2 decimals; US only).
+  weatherLat: numeric("weather_lat", { precision: 5, scale: 2 }),
+  weatherLon: numeric("weather_lon", { precision: 6, scale: 2 }),
+  weatherPlace: text("weather_place"),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
@@ -534,9 +538,29 @@ export const savingRules = pgTable(
     reverse: boolean("reverse").notNull().default(false), // challenge_52 counting down
     baseline: numeric("baseline", { precision: 14, scale: 2 }), // spend_less; null = automatic
     maxPerDay: smallint("max_per_day"), // 0014 habit: logs per date (1..10)
+    condition: text("condition"), // 0016 weather: rain|snow|temp_above|temp_below
+    threshold: numeric("threshold", { precision: 6, scale: 2 }), // 0016 weather temp: °F
     createdAt: createdAt(),
   },
   (t) => [index("saving_rules_user").on(t.userId)],
+);
+
+// 0016 one observed day per rounded point (NWS observations; shared, no user id).
+export const weatherDays = pgTable(
+  "weather_days",
+  {
+    id: id(),
+    lat2: numeric("lat2", { precision: 5, scale: 2 }).notNull(),
+    lon2: numeric("lon2", { precision: 6, scale: 2 }).notNull(),
+    date: date("date").notNull(),
+    precipMm: numeric("precip_mm", { precision: 7, scale: 2 }),
+    snowMm: numeric("snow_mm", { precision: 7, scale: 2 }),
+    tmaxC: numeric("tmax_c", { precision: 5, scale: 2 }),
+    tminC: numeric("tmin_c", { precision: 5, scale: 2 }),
+    conditions: text("conditions"),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("weather_days_point_date").on(t.lat2, t.lon2, t.date)],
 );
 
 // 0014 habit rules: one row per "I did it" tap.

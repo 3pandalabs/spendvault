@@ -7,7 +7,8 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { requireAuth } from "../auth/plugin.js";
 import { db } from "../db/index.js";
-import { savingRules, savingsGoals } from "../db/schema.js";
+import { savingRules, savingsGoals, users } from "../db/schema.js";
+import { TEMP_CONDITIONS, THRESHOLD_MAX_F, THRESHOLD_MIN_F, WEATHER_CONDITIONS, type WeatherCondition } from "../lib/insights/weather.js";
 import { isSpendCategory } from "../lib/insights/util.js";
 import { isCategory } from "../lib/categories.js";
 import { DomainError, invalid, notFound } from "../lib/errors.js";
@@ -68,6 +69,8 @@ type RuleShape = {
   reverse: boolean;
   baseline: number | null;
   maxPerDay: number | null;
+  condition: string | null; // 0016 weather
+  threshold: number | null; // 0016 weather temp, °F
 };
 
 const USES_MATCH: ReadonlySet<SavingRuleKind> = new Set(["per_purchase", "percent_of_purchase", "spend_less", "cancelled_subscription"]);
@@ -88,6 +91,8 @@ function normalize(r: RuleShape, lim: RuleLimits): RuleShape {
     reverse: k === "challenge_52" ? r.reverse : false,
     baseline: k === "spend_less" ? r.baseline : null,
     maxPerDay: k === "habit" ? (r.maxPerDay ?? HABIT_DEFAULT_PER_DAY) : null,
+    condition: k === "weather" ? r.condition : null,
+    threshold: k === "weather" && TEMP_CONDITIONS.has(r.condition as WeatherCondition) ? r.threshold : null,
   };
 }
 
@@ -137,6 +142,11 @@ function checkRule(r: RuleShape, lim: RuleLimits, keptRoundTo: number | null = n
       if (!inRange(r.amount, 0, lim.habitMax, false)) throw invalid("invalid_amount");
       if (!Number.isInteger(r.maxPerDay) || !inRange(r.maxPerDay, 1, HABIT_MAX_PER_DAY)) throw invalid("invalid_max_per_day");
       return;
+    case "weather":
+      if (!(WEATHER_CONDITIONS as readonly string[]).includes(r.condition ?? "")) throw invalid("invalid_condition");
+      if (TEMP_CONDITIONS.has(r.condition as WeatherCondition) && !inRange(r.threshold, THRESHOLD_MIN_F, THRESHOLD_MAX_F)) throw invalid("invalid_threshold");
+      if (!inRange(r.amount, 0, lim.weatherMax, false)) throw invalid("invalid_amount");
+      return;
   }
 }
 
@@ -159,6 +169,8 @@ const dbFields = (r: RuleShape) => ({
   reverse: r.reverse,
   baseline: r.baseline === null ? null : toDbAmount(r.baseline),
   maxPerDay: r.maxPerDay,
+  condition: r.condition,
+  threshold: r.threshold === null ? null : String(r.threshold),
 });
 
 const optionalFields = {
@@ -171,6 +183,8 @@ const optionalFields = {
   roundTo: z.number().finite().nullable().optional(),
   reverse: z.boolean().optional(),
   baseline: z.number().finite().nullable().optional(),
+  condition: z.string().max(20).nullable().optional(),
+  threshold: z.number().finite().nullable().optional(),
 };
 
 export async function savingRuleRoutes(fastify: FastifyInstance) {
@@ -208,6 +222,8 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
           reverse: b.reverse ?? false,
           baseline: b.baseline ?? null,
           maxPerDay: b.maxPerDay ?? null,
+          condition: b.condition ?? null,
+          threshold: b.threshold ?? null,
         },
         lim,
       );
@@ -215,6 +231,10 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
       checkRule(rule, lim);
       const [count] = await db.select({ n: sql<number>`count(*)::int` }).from(savingRules).where(eq(savingRules.userId, userId));
       if ((count?.n ?? 0) >= MAX_SAVING_RULES) throw invalid("too_many_rules");
+      if (rule.kind === "weather") {
+        const [u] = await db.select({ lat: users.weatherLat, lon: users.weatherLon }).from(users).where(eq(users.id, userId)).limit(1);
+        if (!u || u.lat === null || u.lon === null) throw invalid("location_required");
+      }
       if (rule.kind === "cancelled_subscription") rule = await resolveSubscription(userId, currency, today, rule);
       await db.insert(savingRules).values({ userId, goalId: g.id, kind: rule.kind, ...dbFields(rule), startsOn: today });
       return reply.code(201).send(await view(userId));
@@ -249,6 +269,8 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
           reverse: pick(b.reverse, r.reverse),
           baseline: pick(b.baseline, toNum(r.baseline)),
           maxPerDay: pick(b.maxPerDay, r.maxPerDay),
+          condition: pick(b.condition, r.condition),
+          threshold: pick(b.threshold, toNum(r.threshold)),
         },
         lim,
       );
