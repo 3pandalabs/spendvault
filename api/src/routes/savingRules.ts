@@ -10,28 +10,36 @@ import { db } from "../db/index.js";
 import { savingRules, savingsGoals } from "../db/schema.js";
 import { isSpendCategory } from "../lib/insights/util.js";
 import { isCategory } from "../lib/categories.js";
-import { invalid, notFound } from "../lib/errors.js";
+import { DomainError, invalid, notFound } from "../lib/errors.js";
 import {
-  BASELINE_MAX,
-  CHALLENGE_STEP_MAX,
+  HABIT_DEFAULT_PER_DAY,
+  HABIT_MAX_PER_DAY,
   MAX_SAVING_RULES,
-  PAYDAY_DEFAULT_MIN,
   PAYDAY_MAX_PCT,
-  PER_PURCHASE_MAX,
   PERCENT_PURCHASE_MAX,
   PERCENT_PURCHASE_MIN,
   REFUND_MAX_PCT,
-  ROUND_TO,
+  ruleLimits,
   SAVING_RULE_KINDS,
   SCHEDULE_CADENCES,
-  SCHEDULE_MAX,
   SPEND_LESS_CADENCES,
-  SUBSCRIPTION_AMOUNT_MAX,
   type RuleCadence,
+  type RuleLimits,
   type SavingRuleKind,
 } from "../lib/insights/savingRules.js";
 import { toDbAmount, toNum } from "../lib/money.js";
-import { detectSubscriptionFor, loadSavingRuleHits, loadSavingRules, settleSavingRules, useStreakFreeze, userBasicsRow } from "../lib/toolsDb.js";
+import {
+  addHabitLog,
+  decideDetectedMove,
+  deleteHabitLog,
+  detectSubscriptionFor,
+  loadDetectedMoves,
+  loadSavingRuleHits,
+  loadSavingRules,
+  settleSavingRules,
+  useStreakFreeze,
+  userBasicsRow,
+} from "../lib/toolsDb.js";
 import { addDays, daysBetween } from "../lib/insights/util.js";
 import { todayFor } from "../lib/userTime.js";
 
@@ -59,37 +67,42 @@ type RuleShape = {
   roundTo: number | null;
   reverse: boolean;
   baseline: number | null;
+  maxPerDay: number | null;
 };
 
 const USES_MATCH: ReadonlySet<SavingRuleKind> = new Set(["per_purchase", "percent_of_purchase", "spend_less", "cancelled_subscription"]);
 const USES_CATEGORY: ReadonlySet<SavingRuleKind> = new Set(["per_purchase", "percent_of_purchase", "spend_less"]);
 const USES_MIN: ReadonlySet<SavingRuleKind> = new Set(["per_purchase", "percent_of_purchase", "payday", "refund"]);
 
-/** Keep only the fields the kind uses; apply defaults. */
-function normalize(r: RuleShape): RuleShape {
+/** Keep only the fields the kind uses; apply defaults (per-currency payday minimum). */
+function normalize(r: RuleShape, lim: RuleLimits): RuleShape {
   const k = r.kind;
   return {
     kind: k,
     match: USES_MATCH.has(k) ? r.match || null : null,
     category: USES_CATEGORY.has(k) ? r.category || null : null,
-    minAmount: USES_MIN.has(k) ? (r.minAmount ?? (k === "payday" ? PAYDAY_DEFAULT_MIN : null)) : null,
+    minAmount: USES_MIN.has(k) ? (r.minAmount ?? (k === "payday" ? lim.paydayDefaultMin : null)) : null,
     amount: k === "round_up" || k === "spend_less" ? 0 : k === "challenge_52" ? (r.amount ?? 1) : r.amount,
     cadence: k === "schedule" || k === "spend_less" ? r.cadence : null,
     roundTo: k === "round_up" ? r.roundTo : null,
     reverse: k === "challenge_52" ? r.reverse : false,
     baseline: k === "spend_less" ? r.baseline : null,
+    maxPerDay: k === "habit" ? (r.maxPerDay ?? HABIT_DEFAULT_PER_DAY) : null,
   };
 }
 
 const inRange = (n: number | null, lo: number, hi: number, loInclusive = true) => n !== null && (loInclusive ? n >= lo : n > lo) && n <= hi;
 
-/** Kind-specific checks shared by create and patch (after normalizing the merged rule). */
-function checkRule(r: RuleShape) {
+/**
+ * Kind-specific checks shared by create and patch (after normalizing the merged rule).
+ * `keptRoundTo` = a stored roundTo the PATCH didn't send (kept even if the currency changed).
+ */
+function checkRule(r: RuleShape, lim: RuleLimits, keptRoundTo: number | null = null) {
   if (r.category !== null && (!isCategory(r.category) || !isSpendCategory(r.category))) throw invalid("invalid_rule_category");
   switch (r.kind) {
     case "per_purchase":
       if (!r.match && !r.category) throw invalid("match_or_category_required");
-      if (!inRange(r.amount, 0, PER_PURCHASE_MAX, false)) throw invalid("invalid_amount");
+      if (!inRange(r.amount, 0, lim.perPurchaseMax, false)) throw invalid("invalid_amount");
       return;
     case "percent_of_purchase":
       if (!r.match && !r.category) throw invalid("match_or_category_required");
@@ -103,22 +116,26 @@ function checkRule(r: RuleShape) {
       return;
     case "schedule":
       if (!SCHEDULE_CADENCES.includes(r.cadence as RuleCadence)) throw invalid("invalid_cadence");
-      if (!inRange(r.amount, 0, SCHEDULE_MAX, false)) throw invalid("invalid_amount");
+      if (!inRange(r.amount, 0, lim.scheduleMax, false)) throw invalid("invalid_amount");
       return;
     case "round_up":
-      if (!(ROUND_TO as readonly number[]).includes(r.roundTo ?? -1)) throw invalid("invalid_round_to");
+      if (r.roundTo === null || (r.roundTo !== keptRoundTo && !lim.roundTo.includes(r.roundTo))) throw invalid("invalid_round_to");
       return;
     case "challenge_52":
-      if (!inRange(r.amount, 0, CHALLENGE_STEP_MAX, false)) throw invalid("invalid_amount");
+      if (!inRange(r.amount, 0, lim.challengeStepMax, false)) throw invalid("invalid_amount");
       return;
     case "spend_less":
       if (!r.match && !r.category) throw invalid("match_or_category_required");
       if (!SPEND_LESS_CADENCES.includes(r.cadence as RuleCadence)) throw invalid("invalid_cadence");
-      if (r.baseline !== null && !inRange(r.baseline, 0, BASELINE_MAX)) throw invalid("invalid_baseline");
+      if (r.baseline !== null && !inRange(r.baseline, 0, lim.baselineMax)) throw invalid("invalid_baseline");
       return;
     case "cancelled_subscription":
       if (!r.match) throw invalid("match_required");
-      if (r.amount !== null && !inRange(r.amount, 0, SUBSCRIPTION_AMOUNT_MAX, false)) throw invalid("invalid_amount");
+      if (r.amount !== null && !inRange(r.amount, 0, lim.subscriptionMax, false)) throw invalid("invalid_amount");
+      return;
+    case "habit":
+      if (!inRange(r.amount, 0, lim.habitMax, false)) throw invalid("invalid_amount");
+      if (!Number.isInteger(r.maxPerDay) || !inRange(r.maxPerDay, 1, HABIT_MAX_PER_DAY)) throw invalid("invalid_max_per_day");
       return;
   }
 }
@@ -128,7 +145,7 @@ async function resolveSubscription(userId: string, currency: string, today: stri
   const sub = await detectSubscriptionFor(userId, currency, today, r.match!);
   if (!sub) throw invalid("subscription_not_found");
   const amount = r.amount ?? sub.monthlyAmount;
-  if (!inRange(amount, 0, SUBSCRIPTION_AMOUNT_MAX, false)) throw invalid("invalid_amount");
+  if (!inRange(amount, 0, ruleLimits(currency).subscriptionMax, false)) throw invalid("invalid_amount");
   return { ...r, amount };
 }
 
@@ -141,9 +158,11 @@ const dbFields = (r: RuleShape) => ({
   roundTo: r.roundTo,
   reverse: r.reverse,
   baseline: r.baseline === null ? null : toDbAmount(r.baseline),
+  maxPerDay: r.maxPerDay,
 });
 
 const optionalFields = {
+  maxPerDay: z.number().finite().optional(),
   match: matchText.nullable().optional(),
   category: z.string().max(40).nullable().optional(),
   minAmount: amountNum.nullable().optional(),
@@ -176,19 +195,24 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
       const b = req.body;
       const [g] = await db.select({ id: savingsGoals.id }).from(savingsGoals).where(and(eq(savingsGoals.id, b.goalId), eq(savingsGoals.userId, userId))).limit(1);
       if (!g) throw notFound();
-      let rule = normalize({
-        kind: b.kind,
-        match: b.match ?? null,
-        category: b.category ?? null,
-        minAmount: b.minAmount ?? null,
-        amount: b.amount ?? null,
-        cadence: b.cadence ?? null,
-        roundTo: b.roundTo ?? null,
-        reverse: b.reverse ?? false,
-        baseline: b.baseline ?? null,
-      });
+      const lim = ruleLimits(currency);
+      let rule = normalize(
+        {
+          kind: b.kind,
+          match: b.match ?? null,
+          category: b.category ?? null,
+          minAmount: b.minAmount ?? null,
+          amount: b.amount ?? null,
+          cadence: b.cadence ?? null,
+          roundTo: b.roundTo ?? null,
+          reverse: b.reverse ?? false,
+          baseline: b.baseline ?? null,
+          maxPerDay: b.maxPerDay ?? null,
+        },
+        lim,
+      );
       if (rule.amount === null && b.kind !== "cancelled_subscription") throw invalid("invalid_amount");
-      checkRule(rule);
+      checkRule(rule, lim);
       const [count] = await db.select({ n: sql<number>`count(*)::int` }).from(savingRules).where(eq(savingRules.userId, userId));
       if ((count?.n ?? 0) >= MAX_SAVING_RULES) throw invalid("too_many_rules");
       if (rule.kind === "cancelled_subscription") rule = await resolveSubscription(userId, currency, today, rule);
@@ -211,19 +235,24 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
       const b = req.body;
       const kind = r.kind as SavingRuleKind;
       const pick = <T,>(v: T | undefined, cur: T): T => (v !== undefined ? v : cur);
-      let merged = normalize({
-        kind,
-        match: pick(b.match, r.match),
-        category: pick(b.category, r.category),
-        // An explicit null falls back to the kind's default minimum (payday 200).
-        minAmount: pick(b.minAmount, toNum(r.minAmount)),
-        amount: pick(b.amount, toNum(r.amount)),
-        cadence: pick(b.cadence, r.cadence),
-        roundTo: pick(b.roundTo, r.roundTo),
-        reverse: pick(b.reverse, r.reverse),
-        baseline: pick(b.baseline, toNum(r.baseline)),
-      });
-      checkRule(merged);
+      const lim = ruleLimits(currency);
+      let merged = normalize(
+        {
+          kind,
+          match: pick(b.match, r.match),
+          category: pick(b.category, r.category),
+          // An explicit null falls back to the kind's default minimum (payday: per currency).
+          minAmount: pick(b.minAmount, toNum(r.minAmount)),
+          amount: pick(b.amount, toNum(r.amount)),
+          cadence: pick(b.cadence, r.cadence),
+          roundTo: pick(b.roundTo, r.roundTo),
+          reverse: pick(b.reverse, r.reverse),
+          baseline: pick(b.baseline, toNum(r.baseline)),
+          maxPerDay: pick(b.maxPerDay, r.maxPerDay),
+        },
+        lim,
+      );
+      checkRule(merged, lim, b.roundTo === undefined ? r.roundTo : null);
       if (kind === "cancelled_subscription" && b.match !== undefined && merged.match !== r.match) merged = await resolveSubscription(userId, currency, today, merged);
       await db
         .update(savingRules)
@@ -262,6 +291,62 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
     // Ids only: never the amount.
     req.log.info({ userId, goalId: req.body.goalId }, "saving rules settled");
     return loadSavingRules(userId, currency, today);
+  });
+
+  // 0014: habit rules, one log per "I did it" tap (capped per day; the rule row is locked).
+  app.post(
+    "/saving-rules/:id/log",
+    { preHandler: requireAuth, schema: { params: z.object({ id: UUID }), body: z.object({ date: ymd.optional() }).strict().nullish() } },
+    async (req, reply) => {
+      const userId = req.userId!;
+      const { currency, today } = await basics(userId);
+      const res = await addHabitLog(userId, req.params.id, req.body?.date ?? null, today);
+      if ("error" in res) {
+        if (res.error === "not_found") throw notFound();
+        throw invalid(res.error);
+      }
+      req.log.info({ userId, ruleId: req.params.id }, "habit logged");
+      return reply.code(201).send({ log: res.log, ...(await loadSavingRules(userId, currency, today)) });
+    },
+  );
+
+  app.delete(
+    "/saving-rules/:id/log/:logId",
+    { preHandler: requireAuth, schema: { params: z.object({ id: UUID, logId: UUID }) } },
+    async (req, reply) => {
+      if (!(await deleteHabitLog(req.userId!, req.params.id, req.params.logId))) throw notFound();
+      return reply.code(204).send();
+    },
+  );
+
+  // 0014: detected moves. Read-only detection; a move is recorded only on confirm. Never moves money.
+  app.get("/saving-rules/detected-moves", { preHandler: requireAuth }, async (req) => {
+    const userId = req.userId!;
+    const { currency, today } = await basics(userId);
+    return { currency, items: await loadDetectedMoves(userId, currency, today) };
+  });
+
+  const moveParams = z.object({ moveId: z.string().regex(/^[0-9a-f]{24}$/) });
+  const decide = (decision: "confirmed" | "dismissed") => async (userId: string, moveId: string) => {
+    const { currency, today } = await basics(userId);
+    const err = await decideDetectedMove(userId, moveId, decision, currency, today);
+    if (err === "not_found") throw notFound();
+    if (err === "already_decided") throw new DomainError("CONFLICT", "already_decided");
+    return { currency, today };
+  };
+
+  app.post("/saving-rules/detected-moves/:moveId/confirm", { preHandler: requireAuth, schema: { params: moveParams } }, async (req) => {
+    const userId = req.userId!;
+    const { currency, today } = await decide("confirmed")(userId, req.params.moveId);
+    // Ids only: never the amount.
+    req.log.info({ userId, moveId: req.params.moveId }, "detected move confirmed");
+    return loadSavingRules(userId, currency, today);
+  });
+
+  app.post("/saving-rules/detected-moves/:moveId/dismiss", { preHandler: requireAuth, schema: { params: moveParams } }, async (req, reply) => {
+    await decide("dismissed")(req.userId!, req.params.moveId);
+    req.log.info({ userId: req.userId!, moveId: req.params.moveId }, "detected move dismissed");
+    return reply.code(204).send();
   });
 
   // 0013: one streak freeze per calendar month.

@@ -30,7 +30,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="December 2, 2026"
+      updated="December 3, 2026"
       toc={TOC}
       intro={
         <>
@@ -125,6 +125,13 @@ export default function PrivacyPage() {
           Saving rules you set (a merchant word or category, a minimum, an amount or percent, a schedule, a round-up size, a baseline, and
           which goal) are stored too, along with the weeks you used a streak freeze. They only read your transactions to keep a tally; they
           never move money or contact your bank.
+        </p>
+        <p>
+          If you add a goal account, we store its name, the bank or app you name, a web link you give us (https only; we never open it), which
+          of your SpendVault accounts it is if you pick one, and the day you set it. For habit rules we store the date of each &ldquo;I did
+          it&rdquo; tap. We look for transfers into the goal account in transactions you already gave us and only suggest them; when you
+          confirm or dismiss one, we store that choice, the amount and which transactions it was, and a confirmed one becomes a goal
+          contribution. Nothing is recorded unless you confirm, and we never start, move or hold money.
         </p>
         <H3>Ask SpendVault (only if you use it)</H3>
         <p>

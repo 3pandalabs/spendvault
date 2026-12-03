@@ -1,7 +1,8 @@
 // Saving rules (0011 + 0013, PennyVault): turn the user's own spending into a
 // tally owed to their savings goals. Pure (no env/db). SpendVault never moves
 // money: "owed" is what the rules earned minus what the user already said they
-// moved ("settled" contributions, source = "rules").
+// moved ("settled" contributions, source = "rules" or, 0014, a confirmed
+// detected move, source = "detected").
 //
 // Transaction kinds (one hit per matching transaction):
 //   per_purchase: every spend debit (isSpendDebit: not NON_SPEND) whose merchant
@@ -18,6 +19,8 @@
 //   spend_less: per completed week/month, max(0, baseline − matched spend).
 //   cancelled_subscription: a detected subscription's monthly amount, once a
 //     month after its expected charge didn't come.
+//   habit (0014): `amount` per "I did it" log (logs passed in; hitId = `${ruleId}:${logId}`).
+// Limits per base currency: RULE_LIMITS (one table; INR scaled, round-up 10/50/100).
 // Only rows in `currency` (the user's base currency), not superseded, posted
 // on/after the rule's startsOn and on/before today count.
 //
@@ -56,6 +59,7 @@ export const SAVING_RULE_KINDS = [
   "spend_less",
   "cancelled_subscription",
   "refund",
+  "habit",
 ] as const;
 export type SavingRuleKind = (typeof SAVING_RULE_KINDS)[number];
 /** Kinds whose hits are transactions; the rest are synthetic (transactionId null). */
@@ -63,20 +67,40 @@ export const TXN_RULE_KINDS: ReadonlySet<SavingRuleKind> = new Set(["per_purchas
 export type RuleCadence = "week" | "biweek" | "month";
 export const SCHEDULE_CADENCES: readonly RuleCadence[] = ["week", "biweek", "month"];
 export const SPEND_LESS_CADENCES: readonly RuleCadence[] = ["week", "month"];
-export const ROUND_TO = [1, 2, 5] as const;
+
+/**
+ * Money limits per base currency: the ONE place they live (ROUTES.md "Saving rules" table).
+ * Any currency without its own row uses USD's. Percent limits below are currency-free.
+ */
+export type RuleLimits = {
+  perPurchaseMax: number;
+  scheduleMax: number;
+  subscriptionMax: number;
+  challengeStepMax: number;
+  habitMax: number;
+  baselineMax: number;
+  paydayDefaultMin: number;
+  roundTo: readonly number[];
+};
+export const RULE_LIMITS: Readonly<Record<"USD" | "INR", RuleLimits>> = {
+  USD: { perPurchaseMax: 10_000, scheduleMax: 10_000, subscriptionMax: 10_000, challengeStepMax: 100, habitMax: 100, baselineMax: 1_000_000, paydayDefaultMin: 200, roundTo: [1, 2, 5] },
+  INR: { perPurchaseMax: 500_000, scheduleMax: 500_000, subscriptionMax: 500_000, challengeStepMax: 5_000, habitMax: 5_000, baselineMax: 50_000_000, paydayDefaultMin: 10_000, roundTo: [10, 50, 100] },
+};
+export const ruleLimits = (currency: string | null | undefined): RuleLimits => (currency === "INR" ? RULE_LIMITS.INR : RULE_LIMITS.USD);
+
+/** USD values, kept for older imports; new code reads ruleLimits(currency). */
+export const ROUND_TO = RULE_LIMITS.USD.roundTo;
+export const PAYDAY_DEFAULT_MIN = RULE_LIMITS.USD.paydayDefaultMin;
 
 export const MAX_SAVING_RULES = 10;
-export const PAYDAY_DEFAULT_MIN = 200;
 export const PAYDAY_MAX_PCT = 50;
-export const PER_PURCHASE_MAX = 10_000;
-export const SCHEDULE_MAX = 10_000;
 export const PERCENT_PURCHASE_MIN = 0.1;
 export const PERCENT_PURCHASE_MAX = 50;
 export const REFUND_MAX_PCT = 100;
 export const CHALLENGE_WEEKS = 52;
-export const CHALLENGE_STEP_MAX = 100;
-export const BASELINE_MAX = 1_000_000;
-export const SUBSCRIPTION_AMOUNT_MAX = 10_000;
+/** habit: "I did it" logs per rule per date (rule field max_per_day). */
+export const HABIT_MAX_PER_DAY = 10;
+export const HABIT_DEFAULT_PER_DAY = 1;
 /** An expected subscription charge this many days late (with no charge) means it stopped. */
 export const CANCELLED_GRACE_DAYS = 7;
 /** History before startsOn the detectors need. */
@@ -101,7 +125,12 @@ export type SavingRuleInput = {
   roundTo?: number | null;
   reverse?: boolean;
   baseline?: number | null;
+  // 0014 (habit only)
+  maxPerDay?: number | null;
 };
+
+/** 0014: one "I did it" tap on a habit rule (saving_rule_logs). */
+export type HabitLog = { id: string; ruleId: string; loggedOn: string };
 
 export type RuleStats = { hitsThisWeek: number; earnedThisWeek: number; hits: number; earned: number };
 
@@ -181,7 +210,7 @@ export function roundUpGap(amount: number, roundTo: number): number {
 }
 
 /** Does a transaction count for a rule (date window aside)? Returns what it earns, or null. */
-export function ruleEarns(rule: SavingRuleInput, t: Txn, isIncome: boolean, isRefund = false): number | null {
+export function ruleEarns(rule: SavingRuleInput, t: Txn, isIncome: boolean, isRefund = false, paydayDefaultMin = PAYDAY_DEFAULT_MIN): number | null {
   const positive = (n: number) => (n > 0 ? n : null);
   switch (rule.kind) {
     case "per_purchase":
@@ -192,7 +221,7 @@ export function ruleEarns(rule: SavingRuleInput, t: Txn, isIncome: boolean, isRe
       return isSpendDebit(t) && rule.roundTo ? positive(roundUpGap(t.amount, rule.roundTo)) : null;
     case "payday":
       if (!isIncome) return null;
-      if (t.amount < (rule.minAmount ?? PAYDAY_DEFAULT_MIN)) return null;
+      if (t.amount < (rule.minAmount ?? paydayDefaultMin)) return null;
       return round2((t.amount * rule.amount) / 100);
     case "refund":
       if (!isRefund) return null;
@@ -294,23 +323,25 @@ export function cancelledSubscriptionDates(rule: SavingRuleInput, recurring: rea
  * on/after the rule's start and not after today. The single source of rule matching:
  * the stats and owed amounts are sums of these, and PennyVault reads them (no copy of
  * the logic). Newest first, then transaction/hit id, then rule order.
+ * `logs` = the habit rules' "I did it" logs (0014; loaded by the caller, any rule's).
  */
-export function ruleHits(rules: readonly SavingRuleInput[], txns: readonly Txn[], currency: string, today: string): RuleHit[] {
+export function ruleHits(rules: readonly SavingRuleInput[], txns: readonly Txn[], currency: string, today: string, logs: readonly HabitLog[] = []): RuleHit[] {
   const rows = usable(txns, currency).filter((t) => t.postedOn <= today);
   const income = new Set(incomeTxns(rows).map((t) => t.id));
   const needsRefunds = rules.some((r) => r.kind === "refund");
   const attributed = needsRefunds ? new Set(spendEntries(rows).filter((e) => e.amount < 0).map((e) => e.txn.id)) : new Set<string>();
+  const paydayMin = ruleLimits(currency).paydayDefaultMin;
   let recurring: Recurring[] | null = null;
   const out: RuleHit[] = [];
-  const synth = (r: SavingRuleInput, postedOn: string, amount: number) => {
+  const synth = (r: SavingRuleInput, postedOn: string, amount: number, hitId = `${r.id}:${postedOn}`) => {
     if (postedOn < r.startsOn || postedOn > today || !(amount > 0)) return;
-    out.push({ hitId: `${r.id}:${postedOn}`, kind: r.kind, transactionId: null, ruleId: r.id, goalId: r.goalId, amount: round2(amount), postedOn, merchant: null, txnAmount: null });
+    out.push({ hitId, kind: r.kind, transactionId: null, ruleId: r.id, goalId: r.goalId, amount: round2(amount), postedOn, merchant: null, txnAmount: null });
   };
   for (const r of rules) {
     if (TXN_RULE_KINDS.has(r.kind)) {
       for (const t of rows) {
         if (t.postedOn < r.startsOn) continue;
-        const e = ruleEarns(r, t, income.has(t.id), needsRefunds && isRefundCredit(t, attributed));
+        const e = ruleEarns(r, t, income.has(t.id), needsRefunds && isRefundCredit(t, attributed), paydayMin);
         if (e === null) continue;
         out.push({ hitId: `${t.id}:${r.id}`, kind: r.kind, transactionId: t.id, ruleId: r.id, goalId: r.goalId, amount: e, postedOn: t.postedOn, merchant: t.merchant, txnAmount: t.amount });
       }
@@ -323,6 +354,8 @@ export function ruleHits(rules: readonly SavingRuleInput[], txns: readonly Txn[]
     } else if (r.kind === "cancelled_subscription") {
       recurring ??= detectRecurring(rows, currency, today);
       for (const d of cancelledSubscriptionDates(r, recurring, today)) synth(r, d, r.amount);
+    } else if (r.kind === "habit") {
+      for (const l of logs) if (l.ruleId === r.id) synth(r, l.loggedOn, r.amount, `${r.id}:${l.id}`);
     }
   }
   const order = new Map(rules.map((r, i) => [r.id, i]));
@@ -339,11 +372,12 @@ export function computeSavingRules(
   currency: string,
   today: string,
   frozenWeeks: readonly string[] = [],
+  logs: readonly HabitLog[] = [],
 ): SavingRulesResult {
   const monday = weekStart(today);
   const stats = new Map<string, RuleStats>();
   for (const r of rules) stats.set(r.id, { hitsThisWeek: 0, earnedThisWeek: 0, hits: 0, earned: 0 });
-  for (const h of ruleHits(rules, txns, currency, today)) {
+  for (const h of ruleHits(rules, txns, currency, today, logs)) {
     const s = stats.get(h.ruleId)!;
     s.hits += 1;
     s.earned += h.amount;

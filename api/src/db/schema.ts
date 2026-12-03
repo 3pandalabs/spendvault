@@ -481,6 +481,12 @@ export const savingsGoals = pgTable(
     currency: text("currency").notNull(),
     emoji: text("emoji"), // 0013, ≤ 8 code points
     template: text("template"), // 0013, GOAL_TEMPLATES (insights/goals.ts)
+    // 0014 goal account (null label = none): where the user keeps the money. Never fetched or moved.
+    accountLabel: text("account_label"),
+    accountInstitution: text("account_institution"),
+    accountUrl: text("account_url"), // https only
+    accountLinkedAccountId: uuid("account_linked_account_id").references(() => accounts.id, { onDelete: "set null" }),
+    accountSince: date("account_since"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: createdAt(),
   },
@@ -496,7 +502,7 @@ export const goalContributions = pgTable(
     amount: numeric("amount", { precision: 14, scale: 2 }).notNull(), // negative = withdrawal
     contributedOn: date("contributed_on").notNull(),
     note: text("note"),
-    source: text("source"), // 0011: 'rules' = settled from saving rules; null = logged by hand
+    source: text("source"), // 0011: 'rules' = settled from saving rules; 0014: 'detected' = confirmed detected move; null = logged by hand
     createdAt: createdAt(),
   },
   (t) => [index("goal_contributions_goal").on(t.goalId, t.contributedOn)],
@@ -521,9 +527,40 @@ export const savingRules = pgTable(
     roundTo: integer("round_to"), // round_up 1|2|5
     reverse: boolean("reverse").notNull().default(false), // challenge_52 counting down
     baseline: numeric("baseline", { precision: 14, scale: 2 }), // spend_less; null = automatic
+    maxPerDay: smallint("max_per_day"), // 0014 habit: logs per date (1..10)
     createdAt: createdAt(),
   },
   (t) => [index("saving_rules_user").on(t.userId)],
+);
+
+// 0014 habit rules: one row per "I did it" tap.
+export const savingRuleLogs = pgTable(
+  "saving_rule_logs",
+  {
+    id: id(),
+    ruleId: uuid("rule_id").notNull().references(() => savingRules.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    loggedOn: date("logged_on").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("saving_rule_logs_rule_day").on(t.ruleId, t.loggedOn), index("saving_rule_logs_user").on(t.userId)],
+);
+
+// 0014 detected moves: each candidate (lib/insights/detectedMoves.ts) decided once.
+export const detectedMoveDecisions = pgTable(
+  "detected_move_decisions",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    goalId: uuid("goal_id").notNull().references(() => savingsGoals.id, { onDelete: "cascade" }),
+    moveId: text("move_id").notNull(),
+    decision: text("decision").notNull(), // confirmed | dismissed
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    transactionIds: text("transaction_ids").array().notNull(),
+    contributionId: uuid("contribution_id").references(() => goalContributions.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("detected_move_decisions_user_move").on(t.userId, t.moveId)],
 );
 
 // 0013 streak freezes: one per user per calendar month; covers the week starting week_start.

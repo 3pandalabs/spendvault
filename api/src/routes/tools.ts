@@ -7,7 +7,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { requireAuth } from "../auth/plugin.js";
 import { db } from "../db/index.js";
-import { askUsage, goalContributions, receipts, refundWatches, savingsGoals, transactions } from "../db/schema.js";
+import { accounts, askUsage, goalContributions, receipts, refundWatches, savingsGoals, transactions } from "../db/schema.js";
 import { env } from "../env.js";
 import { askDataFor } from "../lib/ask/db.js";
 import { askSpendVault, MAX_QUESTION_CHARS } from "../lib/ask/run.js";
@@ -23,6 +23,16 @@ import { hasFeature, limitsFor, plusRequired } from "../lib/plan.js";
 const UUID = z.string().uuid();
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const money = z.number().finite().min(0).max(1e11);
+
+/** 0014 goal account URL: https only, no user/password part. */
+export function isHttpsUrl(s: string): boolean {
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" && !u.username && !u.password && Boolean(u.hostname);
+  } catch {
+    return false;
+  }
+}
 
 /** Ask SpendVault questions per user per rolling 24 hours (free tier). */
 export const ASK_DAILY_LIMIT = 20;
@@ -175,8 +185,44 @@ export async function toolRoutes(fastify: FastifyInstance) {
       .nullable()
       .optional(),
     template: z.enum(GOAL_TEMPLATES).nullable().optional(),
+    // 0014: where the user keeps this goal's money (we never fetch the URL or move money).
+    account: z
+      .object({
+        label: z.string().trim().min(1).max(60),
+        institutionKey: z.string().trim().max(40).nullable().optional(),
+        url: z.string().trim().max(300).nullable().optional(),
+        linkedAccountId: UUID.nullable().optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   });
   const emojiOf = (e: string | null | undefined) => (e ? e : null);
+
+  type AccountInput = z.infer<typeof goalBody>["account"];
+  /**
+   * Validated goal-account columns: https URL only; a linked account must be the caller's (404).
+   * `prev` = the goal's current linked account + since (PATCH): `since` stays unless the link changes.
+   */
+  const accountColumns = async (userId: string, a: AccountInput, today: string, prev?: { linked: string | null; since: string | null; had: boolean }) => {
+    if (a === undefined) return {};
+    if (a === null) return { accountLabel: null, accountInstitution: null, accountUrl: null, accountLinkedAccountId: null, accountSince: null };
+    const url = a.url || null;
+    if (url !== null && !isHttpsUrl(url)) throw invalid("invalid_url");
+    const linked = a.linkedAccountId ?? null;
+    if (linked) {
+      const [acct] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, linked), eq(accounts.userId, userId))).limit(1);
+      if (!acct) throw notFound();
+    }
+    const keepSince = prev?.had && prev.linked === linked && prev.since;
+    return {
+      accountLabel: a.label,
+      accountInstitution: a.institutionKey || null,
+      accountUrl: url,
+      accountLinkedAccountId: linked,
+      accountSince: keepSince ? prev.since : today,
+    };
+  };
 
   app.post("/goals", { preHandler: requireAuth, schema: { body: goalBody.extend({ startingAmount: money.optional() }) } }, async (req, reply) => {
     const userId = req.userId!;
@@ -187,6 +233,7 @@ export async function toolRoutes(fastify: FastifyInstance) {
     // Free: FREE_LIMITS.goals (when BILLING=on); Plus: up to 20.
     if (!hasFeature(plan, "unlimited_goals") && n >= (limitsFor(plan).goals ?? Infinity)) return reply.code(402).send(plusRequired("unlimited_goals"));
     if (n >= 20) throw invalid("too_many_goals");
+    const account = await accountColumns(userId, req.body.account, today);
     const [g] = await db
       .insert(savingsGoals)
       .values({
@@ -197,6 +244,7 @@ export async function toolRoutes(fastify: FastifyInstance) {
         currency,
         emoji: emojiOf(req.body.emoji),
         template: req.body.template ?? null,
+        ...account,
       })
       .returning();
     if (req.body.startingAmount && req.body.startingAmount > 0) {
@@ -206,11 +254,23 @@ export async function toolRoutes(fastify: FastifyInstance) {
   });
 
   app.patch("/goals/:id", { preHandler: requireAuth, schema: { params: z.object({ id: UUID }), body: goalBody.partial().strict() } }, async (req) => {
-    const { today } = await basics(req.userId!);
+    const userId = req.userId!;
+    const { today } = await basics(userId);
     const b = req.body;
+    let account = {};
+    if (b.account !== undefined) {
+      const [cur] = await db
+        .select({ label: savingsGoals.accountLabel, linked: savingsGoals.accountLinkedAccountId, since: savingsGoals.accountSince })
+        .from(savingsGoals)
+        .where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, userId)))
+        .limit(1);
+      if (!cur) throw notFound();
+      account = await accountColumns(userId, b.account, today, { linked: cur.linked, since: cur.since, had: cur.label !== null });
+    }
     const [g] = await db
       .update(savingsGoals)
       .set({
+        ...account,
         ...(b.name !== undefined ? { name: b.name } : {}),
         ...(b.targetAmount !== undefined ? { targetAmount: toDbAmount(b.targetAmount) } : {}),
         ...(b.targetDate !== undefined ? { targetDate: b.targetDate } : {}),
