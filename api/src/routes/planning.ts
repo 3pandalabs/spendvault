@@ -10,6 +10,7 @@ import { isCategory, NON_SPEND } from "../lib/categories.js";
 import { keyedLimiter } from "../lib/clientKey.js";
 import { invalid, notFound } from "../lib/errors.js";
 import { acceptInvite, cancelInvite, createInvite, householdEnabled, householdView, leaveHousehold, previewInvite } from "../lib/household/db.js";
+import { addMemberContribution, householdGoals } from "../lib/household/goals.js";
 import { budgetLines, MAX_ROLLOVER_MONTHS, nextRollover, overallBudgetLine, suggestBudgets, totalSpend } from "../lib/insights/budgets.js";
 import { loadBudgets, loadNetWorthInputs, loadTxns, monthlyRolloverOf, netWorthItemView } from "../lib/insights/load.js";
 import { computeNetWorth } from "../lib/insights/networth.js";
@@ -281,5 +282,38 @@ export async function planningRoutes(fastify: FastifyInstance) {
     req.log.info({ userId: req.userId }, "household left");
     return reply.code(204).send();
   });
+
+  // ---------------------------------------------------------------- shared goals (0015)
+
+  app.get("/household/goals", { preHandler: [requireAuth, needHousehold] }, async (req) => {
+    const { today } = await userBasics(req.userId!);
+    return { items: await householdGoals(req.userId!, today) };
+  });
+
+  app.post(
+    "/household/goals/:id/contributions",
+    {
+      preHandler: [requireAuth, needHousehold],
+      schema: {
+        params: z.object({ id: z.string().regex(UUID) }),
+        body: z
+          .object({
+            amount: z.number().finite().gt(0).max(1_000_000),
+            date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+            note: z.string().trim().max(120).nullable().optional(),
+          })
+          .strict(),
+      },
+    },
+    async (req, reply) => {
+      const { today } = await userBasics(req.userId!);
+      const date = req.body.date ?? today;
+      if (date > today) throw invalid("invalid_date");
+      const view = await addMemberContribution(req.userId!, req.params.id, today, { amount: req.body.amount, date, note: req.body.note || null });
+      // Ids only: never the amount or the note.
+      req.log.info({ userId: req.userId, goalId: view.id }, "shared goal contribution");
+      return reply.code(201).send(view);
+    },
+  );
 }
 

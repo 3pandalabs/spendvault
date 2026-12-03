@@ -18,6 +18,7 @@ export function userView(u: UserRow) {
     digestWeekly: u.digestWeekly,
     digestMonthly: u.digestMonthly,
     pennyvaultNudge: u.pennyvaultNudge,
+    pennyvaultPush: u.pennyvaultPush,
     businessMode: u.businessMode,
     businessName: u.businessName ?? null,
     dealsHidden: u.dealsHidden,

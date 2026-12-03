@@ -138,6 +138,28 @@ export default function PrivacyPage() {
           We record that you asked a question and how many AI tokens it used, so we can apply the daily limit and watch costs. We don&apos;t
           store your questions or the answers.
         </p>
+        <H3>PennyVault habit coach (only if you use it)</H3>
+        <p>
+          Like Ask SpendVault, we record that you asked the coach a question and how many AI tokens it used (for its own daily limit), never
+          the question or the answer. The coach only reads your own saving rules, streak, goals and rule-hit totals, never your
+          transactions or merchants. It doesn&apos;t give advice about products, banks, investing, loans or taxes.
+        </p>
+        <H3>PennyVault notifications (only if you turn them on)</H3>
+        <p>
+          If you allow notifications in your browser, we store the push address your browser gives us (a web address at your
+          browser&apos;s push service, plus two encryption keys) so we can send you the weekly saving-rules total and a reminder when your
+          no-spend streak is at risk. The message is encrypted so only your browser can read it; the push service (Google, Mozilla, Apple or
+          Microsoft, depending on your browser) only delivers it. Turn notifications off in Settings or in your browser at any time. We
+          delete the push address when you unsubscribe that browser, when the push service tells us it no longer works, or when you delete
+          your account.
+        </p>
+        <H3>Friend challenges (only if you use them)</H3>
+        <p>
+          If you start a challenge, we store its name, type, target and dates, and the email addresses you invite (with a one-time join link
+          kept as a hash), and email them the invite. The invite doesn&apos;t include any amounts. If you join, the other members see only
+          your display name and your progress as a percent (or done / not done), worked out from your own data: never amounts, merchants,
+          categories, your rules or your goal&apos;s name. Leave at any time and your membership and progress are deleted from the challenge.
+        </p>
         <H3>Budgets and net worth (only if you add them)</H3>
         <p>
           Monthly budgets you set (and whether unspent or overspent money rolls over to the next month, and from which month), and the assets
@@ -161,6 +183,12 @@ export default function PrivacyPage() {
           invite. Once they choose to join, the members of a household can see each other&apos;s transactions (date, merchant, category,
           amount, account) in combined views. Statements, receipts, alerts, budgets, net worth and settings are never shared. Anyone can leave
           at any time and sharing stops immediately.
+        </p>
+        <p>
+          You can also share a savings goal with your household. Members then see that goal&apos;s name, emoji, target, target date,
+          progress and contributions (amount, date and who added it), and can add contributions to it, which are stored on your goal with
+          their name. They never see your saving rules, transactions or notes. When you or they leave the household, that access ends at
+          once and your goals stop being shared.
         </p>
         <H3>Business mode and accountant access (only if you use it)</H3>
         <p>
@@ -237,7 +265,11 @@ export default function PrivacyPage() {
             To send you emails you&apos;ve asked for: spending alerts and reminders (card payments due, return windows closing, missing
             refunds; you can turn these off), the weekly or monthly summary (which includes your spending totals, top categories, new
             subscriptions and upcoming card payments; turn it off in Settings), the weekly PennyVault nudge if you turn it on (what
-            your saving rules add up to that week; every email has a link to turn it off), password resets and service notices.
+            your saving rules add up to that week; every email has a link to turn it off), friend-challenge invites you ask us to send,
+            password resets and service notices.
+          </li>
+          <li>
+            To send PennyVault browser notifications if you turn them on (the weekly saving-rules total and a no-spend streak reminder).
           </li>
           <li>To answer questions you ask Ask SpendVault, using only your own data, never a household partner&apos;s or anyone else&apos;s.</li>
           <li>To keep the service secure, prevent abuse and fix problems.</li>
@@ -291,7 +323,9 @@ export default function PrivacyPage() {
             descriptions we can&apos;t categorise, and your receipts (photos, PDFs and receipt emails) are sent to Anthropic&apos;s API to
             extract transactions and receipt details. When you use Ask SpendVault, your question (and the last few messages of that
             conversation) plus the results of the fixed queries needed to answer it, drawn only from your own data (for example totals,
-            merchants, dates, amounts and receipt items), are sent to Anthropic to write the answer. Anthropic processes this data under commercial terms that don&apos;t allow it to train
+            merchants, dates, amounts and receipt items), are sent to Anthropic to write the answer. When you use the PennyVault habit
+            coach, your question plus your own saving rules, streak, goals and rule-hit totals (no transactions or merchants) are sent the
+            same way. Anthropic processes this data under commercial terms that don&apos;t allow it to train
             models on our API data.
           </li>
           <li>

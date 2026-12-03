@@ -36,6 +36,13 @@ const schema = z.object({
   ANTHROPIC_API_KEY: optional,
   ANTHROPIC_MODEL: z.string().default("claude-haiku-5-5"),
 
+  // PennyVault web push (0015, lib/push). All three unset → push is off: the
+  // /push routes 404 and nothing is sent. Public = base64url uncompressed P-256
+  // point, private = base64url 32-byte scalar, subject = mailto: contact.
+  VAPID_PUBLIC_KEY: optional,
+  VAPID_PRIVATE_KEY: optional,
+  VAPID_SUBJECT: optional,
+
   // WhatsApp Cloud API (Meta). All optional: unset → the webhook answers 503
   // and the settings page shows WhatsApp as "not available yet".
   WHATSAPP_TOKEN: optional,

@@ -20,6 +20,7 @@ import { returnWindowAlerts } from "../receipts/returns.js";
 import { loadCardDues, loadReturnAlertReceipts, savingRulesOwedTotal, syncRefundWatches, watchInput } from "../toolsDb.js";
 import { hourIn, todayFor, userTimeZone } from "../userTime.js";
 import { sendPennyNudges } from "../pennyNudgeSend.js";
+import { sendPennyPushes } from "../push/db.js";
 
 const HOUR = 3_600_000;
 const log = (msg: string, fields: Record<string, string | number> = {}) =>
@@ -251,6 +252,11 @@ export async function runInsightsSweepOnce(): Promise<{ users: number; created: 
     await sendPennyNudges(); // 0013, opt-in weekly
   } catch (err) {
     log("pennyvault nudges failed", { error: String(err).slice(0, 200) });
+  }
+  try {
+    await sendPennyPushes(); // 0015, opt-in web push (no-op without VAPID keys)
+  } catch (err) {
+    log("pennyvault pushes failed", { error: String(err).slice(0, 200) });
   }
   return { users: active.rows.length, created };
 }

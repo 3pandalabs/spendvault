@@ -29,6 +29,7 @@ import { categoryLabel } from "../lib/insights/util.js";
 import { num, toDbAmount, toNum } from "../lib/money.js";
 import { clientCount } from "../lib/business/db.js";
 import { goalAccountView } from "../lib/toolsDb.js";
+import { pushEnabled } from "../lib/push/db.js";
 
 function csvReply(reply: FastifyReply, filename: string, csv: string) {
   return reply
@@ -66,7 +67,12 @@ async function meView(u: UserRow) {
     llmEnabled: Boolean(env.ANTHROPIC_API_KEY),
     ...billingSummary(u),
     // bankLinking: BANK_LINKING lets this user see "Connect your bank" (lib/bank/gate.ts) and a provider is configured.
-    features: { household: householdEnabled(), deals: env.DEALS_ENABLED, bankLinking: bankAllowedFor({ id: u.id, email: u.email }) && bankProvider() !== null },
+    features: {
+      household: householdEnabled(),
+      deals: env.DEALS_ENABLED,
+      bankLinking: bankAllowedFor({ id: u.id, email: u.email }) && bankProvider() !== null,
+      push: pushEnabled(), // 0015: VAPID keys set
+    },
     household: await householdSummary(u.id),
     // Businesses that shared read-only access with this user (the "Viewing <business>" switcher).
     accountantClients: await clientCount(u.id),
@@ -122,6 +128,8 @@ export async function meRoutes(fastify: FastifyInstance) {
             digestMonthly: z.boolean(),
             // 0013 PennyVault weekly nudge email (opt-in)
             pennyvaultNudge: z.boolean(),
+            // 0015 PennyVault web push (opt-in)
+            pennyvaultPush: z.boolean(),
             // 0006 business mode
             businessMode: z.boolean(),
             businessName: z.string().trim().max(80).nullable(),
