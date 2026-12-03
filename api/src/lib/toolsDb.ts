@@ -3,7 +3,22 @@
 // (insights/cards, goals, refunds, receipts/returns, prices) never import this.
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, type DbOrTx } from "../db/index.js";
-import { accounts, goalContributions, receiptItems, receipts, refundWatches, savingRules, savingsGoals, streakFreezes, transactionSplits, transactions, users } from "../db/schema.js";
+import {
+  accounts,
+  detectedMoveDecisions,
+  goalContributions,
+  receiptItems,
+  receipts,
+  refundWatches,
+  savingRuleLogs,
+  savingRules,
+  savingsGoals,
+  streakFreezes,
+  transactionSplits,
+  transactions,
+  users,
+} from "../db/schema.js";
+import { detectMoves, type DetectedMove, type GoalAccountInput } from "./insights/detectedMoves.js";
 import { cardDues, type CardDue, type CardStatementInput } from "./insights/cards.js";
 import { GOAL_TEMPLATES, goalProgress, weeklyPace, type GoalTemplate } from "./insights/goals.js";
 import { detectRecurring } from "./insights/recurring.js";
@@ -15,6 +30,7 @@ import {
   ruleHits,
   rulesNeedFrom,
   STREAK_WINDOW_DAYS,
+  type HabitLog,
   type RuleCadence,
   type SavingRuleInput,
   type SavingRuleKind,
@@ -85,6 +101,22 @@ export async function loadCardDues(userId: string, today: string): Promise<CardD
 
 // ---------------------------------------------------------------- goals
 
+/** Contribution sources that count against "owed" (0011 settle, 0014 confirmed detected move). */
+export const SETTLED_SOURCES = ["rules", "detected"] as const;
+const contributionSource = (s: string | null) => ((SETTLED_SOURCES as readonly string[]).includes(s ?? "") ? (s as (typeof SETTLED_SOURCES)[number]) : null);
+
+/** 0014 Goal.account (null when the goal has none). */
+export function goalAccountView(g: typeof savingsGoals.$inferSelect) {
+  if (!g.accountLabel) return null;
+  return {
+    label: g.accountLabel,
+    institutionKey: g.accountInstitution ?? null,
+    url: g.accountUrl ?? null,
+    linkedAccountId: g.accountLinkedAccountId ?? null,
+    since: g.accountSince ?? g.createdAt.toISOString().slice(0, 10),
+  };
+}
+
 export async function loadGoals(userId: string, today: string) {
   const [goals, contribs] = await Promise.all([
     db.select().from(savingsGoals).where(eq(savingsGoals.userId, userId)).orderBy(asc(savingsGoals.createdAt)),
@@ -105,7 +137,8 @@ export async function loadGoals(userId: string, today: string) {
       createdAt: g.createdAt.toISOString(),
       ...weeklyPace(input, today),
       progress: goalProgress(input, today),
-      contributions: mine.slice(0, 50).map((c) => ({ id: c.id, amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, source: c.source === "rules" ? ("rules" as const) : null, createdAt: c.createdAt.toISOString() })),
+      account: goalAccountView(g),
+      contributions: mine.slice(0, 50).map((c) => ({ id: c.id, amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, source: contributionSource(c.source), createdAt: c.createdAt.toISOString() })),
     };
   });
 }
@@ -128,8 +161,18 @@ async function savingRuleInputs(exec: DbOrTx, userId: string) {
     roundTo: r.roundTo ?? null,
     reverse: r.reverse,
     baseline: toNum(r.baseline),
+    maxPerDay: r.kind === "habit" ? (r.maxPerDay ?? 1) : null,
   }));
   return { rows, inputs };
+}
+
+/** 0014: the caller's habit logs (every rule). */
+async function habitLogs(exec: DbOrTx, userId: string): Promise<HabitLog[]> {
+  return exec
+    .select({ id: savingRuleLogs.id, ruleId: savingRuleLogs.ruleId, loggedOn: savingRuleLogs.loggedOn })
+    .from(savingRuleLogs)
+    .where(eq(savingRuleLogs.userId, userId))
+    .orderBy(asc(savingRuleLogs.loggedOn), asc(savingRuleLogs.createdAt));
 }
 
 // ---------------------------------------------------------------- streak freezes (0013)
@@ -168,7 +211,7 @@ async function settledContributions(exec: DbOrTx, userId: string): Promise<Settl
   const rows = await exec
     .select({ goalId: goalContributions.goalId, amount: goalContributions.amount, contributedOn: goalContributions.contributedOn })
     .from(goalContributions)
-    .where(and(eq(goalContributions.userId, userId), eq(goalContributions.source, "rules")));
+    .where(and(eq(goalContributions.userId, userId), inArray(goalContributions.source, [...SETTLED_SOURCES])));
   return rows.map((c) => ({ goalId: c.goalId, amount: num(c.amount), contributedOn: c.contributedOn }));
 }
 
@@ -179,9 +222,9 @@ async function savingRuleTxns(userId: string, currency: string, today: string, i
 
 /** GET /saving-rules body: rules with stats, owed per goal, no-spend streak (+ freezes). Scoped to the caller. */
 export async function loadSavingRules(userId: string, currency: string, today: string) {
-  const [{ rows, inputs }, settled, freezes] = await Promise.all([savingRuleInputs(db, userId), settledContributions(db, userId), streakFreezeState(db, userId, today)]);
+  const [{ rows, inputs }, settled, freezes, logs] = await Promise.all([savingRuleInputs(db, userId), settledContributions(db, userId), streakFreezeState(db, userId, today), habitLogs(db, userId)]);
   const txns = await savingRuleTxns(userId, currency, today, inputs);
-  const out = computeSavingRules(inputs, txns, settled, currency, today, freezes.frozenWeeks);
+  const out = computeSavingRules(inputs, txns, settled, currency, today, freezes.frozenWeeks, logs);
   return {
     currency,
     rules: inputs.map((r, i) => ({ ...r, createdAt: rows[i].createdAt.toISOString(), stats: out.stats.get(r.id)! })),
@@ -196,8 +239,8 @@ export async function loadSavingRuleHits(userId: string, currency: string, today
   const end = to < today ? to : today;
   if (!inputs.length || from > end) return { currency, from, to, items: [] };
   // Same rows as the stats: spend_less baselines and subscription detection look before `from`.
-  const txns = await savingRuleTxns(userId, currency, today, inputs);
-  return { currency, from, to, items: ruleHits(inputs, txns, currency, today).filter((h) => h.postedOn >= from && h.postedOn <= end) };
+  const [txns, logs] = await Promise.all([savingRuleTxns(userId, currency, today, inputs), habitLogs(db, userId)]);
+  return { currency, from, to, items: ruleHits(inputs, txns, currency, today, logs).filter((h) => h.postedOn >= from && h.postedOn <= end) };
 }
 
 /** This week's (Monday..today) total across the rules: the PennyVault nudge amount. */
@@ -231,11 +274,141 @@ export async function settleSavingRules(userId: string, goalId: string, currency
       .where(and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId)))
       .for("update");
     if (!g) return null;
-    const [fresh, settled] = [await savingRuleInputs(tx, userId), await settledContributions(tx, userId)];
-    const owed = computeSavingRules(fresh.inputs, txns, settled, currency, today).owedByGoal.find((x) => x.goalId === goalId)?.owed ?? 0;
+    const [fresh, settled, logs] = [await savingRuleInputs(tx, userId), await settledContributions(tx, userId), await habitLogs(tx, userId)];
+    const owed = computeSavingRules(fresh.inputs, txns, settled, currency, today, [], logs).owedByGoal.find((x) => x.goalId === goalId)?.owed ?? 0;
     if (owed <= 0) return 0;
     await tx.insert(goalContributions).values({ goalId, userId, amount: toDbAmount(owed), contributedOn: today, note: "From saving rules", source: "rules" });
     return owed;
+  });
+}
+
+// ---------------------------------------------------------------- habit logs (0014)
+
+export type HabitLogResult = { log: { id: string; ruleId: string; date: string; createdAt: string } } | { error: "not_found" | "not_habit" | "invalid_date" | "daily_cap" };
+
+/**
+ * POST /saving-rules/:id/log: one "I did it" tap. The rule row is locked so two
+ * taps can't both pass the per-day cap. `date` null → today.
+ */
+export async function addHabitLog(userId: string, ruleId: string, date: string | null, today: string): Promise<HabitLogResult> {
+  return db.transaction(async (tx) => {
+    const [r] = await tx
+      .select({ id: savingRules.id, kind: savingRules.kind, startsOn: savingRules.startsOn, maxPerDay: savingRules.maxPerDay })
+      .from(savingRules)
+      .where(and(eq(savingRules.id, ruleId), eq(savingRules.userId, userId)))
+      .for("update");
+    if (!r) return { error: "not_found" as const };
+    if (r.kind !== "habit") return { error: "not_habit" as const };
+    const day = date ?? today;
+    if (day > today || day < r.startsOn) return { error: "invalid_date" as const };
+    const [c] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(savingRuleLogs)
+      .where(and(eq(savingRuleLogs.ruleId, r.id), eq(savingRuleLogs.userId, userId), eq(savingRuleLogs.loggedOn, day)));
+    if ((c?.n ?? 0) >= (r.maxPerDay ?? 1)) return { error: "daily_cap" as const };
+    const [l] = await tx.insert(savingRuleLogs).values({ ruleId: r.id, userId, loggedOn: day }).returning();
+    return { log: { id: l.id, ruleId: l.ruleId, date: l.loggedOn, createdAt: l.createdAt.toISOString() } };
+  });
+}
+
+/** DELETE /saving-rules/:id/log/:logId. false = not the caller's log (or not that rule's). */
+export async function deleteHabitLog(userId: string, ruleId: string, logId: string): Promise<boolean> {
+  const del = await db
+    .delete(savingRuleLogs)
+    .where(and(eq(savingRuleLogs.id, logId), eq(savingRuleLogs.ruleId, ruleId), eq(savingRuleLogs.userId, userId)))
+    .returning({ id: savingRuleLogs.id });
+  return del.length > 0;
+}
+
+// ---------------------------------------------------------------- detected moves (0014)
+
+/**
+ * Undecided detected-move candidates for the caller (read-only). Inputs: goals
+ * with an account, the caller's bank accounts, posted base-currency rows from the
+ * earliest account `since`, and earlier decisions (their rows are never reused).
+ */
+export async function loadDetectedMoves(userId: string, currency: string, today: string): Promise<DetectedMove[]> {
+  const goals = await db.select().from(savingsGoals).where(eq(savingsGoals.userId, userId)).orderBy(asc(savingsGoals.createdAt), asc(savingsGoals.id));
+  const withAccount = goals.flatMap((g) => {
+    const a = goalAccountView(g);
+    return a ? [{ goalId: g.id, ...a }] : [];
+  });
+  if (!withAccount.length) return [];
+  const linkedIds = [...new Set(withAccount.map((a) => a.linkedAccountId).filter((x): x is string => Boolean(x)))];
+  const [banks, decisions, own] = await Promise.all([
+    db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.userId, userId), eq(accounts.kind, "bank"))),
+    db.select({ moveId: detectedMoveDecisions.moveId, transactionIds: detectedMoveDecisions.transactionIds }).from(detectedMoveDecisions).where(eq(detectedMoveDecisions.userId, userId)),
+    linkedIds.length
+      ? db
+          .selectDistinct({ accountId: transactions.accountId })
+          .from(transactions)
+          .where(and(eq(transactions.userId, userId), eq(transactions.pending, false), isNull(transactions.supersededBy), inArray(transactions.accountId, linkedIds)))
+      : Promise.resolve([] as Array<{ accountId: string | null }>),
+  ]);
+  const hasTxns = new Set(own.map((r) => r.accountId));
+  const inputs: GoalAccountInput[] = withAccount.map((a) => ({
+    goalId: a.goalId,
+    label: a.label,
+    institutionKey: a.institutionKey,
+    linkedAccountId: a.linkedAccountId,
+    since: a.since,
+    hasOwnTxns: a.linkedAccountId !== null && hasTxns.has(a.linkedAccountId),
+  }));
+  const from = inputs.map((g) => g.since).sort()[0];
+  if (from > today) return [];
+  const txns = await loadTxns(userId, currency, from, today);
+  return detectMoves(
+    inputs,
+    txns,
+    currency,
+    today,
+    new Set(banks.map((b) => b.id)),
+    new Set(decisions.flatMap((d) => d.transactionIds)),
+    new Set(decisions.map((d) => d.moveId)),
+  );
+}
+
+/**
+ * Confirm or dismiss one candidate. Confirm records a `detected` contribution of the
+ * move's amount on its date with the goal row locked (like settle). The unique
+ * (user, move) index means a double tap decides once.
+ */
+export async function decideDetectedMove(
+  userId: string,
+  moveId: string,
+  decision: "confirmed" | "dismissed",
+  currency: string,
+  today: string,
+): Promise<"not_found" | "already_decided" | null> {
+  const [prior] = await db
+    .select({ id: detectedMoveDecisions.id })
+    .from(detectedMoveDecisions)
+    .where(and(eq(detectedMoveDecisions.userId, userId), eq(detectedMoveDecisions.moveId, moveId)))
+    .limit(1);
+  if (prior) return "already_decided";
+  const move = (await loadDetectedMoves(userId, currency, today)).find((m) => m.moveId === moveId);
+  if (!move) return "not_found";
+  return db.transaction(async (tx) => {
+    const [g] = await tx
+      .select({ id: savingsGoals.id })
+      .from(savingsGoals)
+      .where(and(eq(savingsGoals.id, move.goalId), eq(savingsGoals.userId, userId)))
+      .for("update");
+    if (!g) return "not_found" as const;
+    const claimed = await tx
+      .insert(detectedMoveDecisions)
+      .values({ userId, goalId: g.id, moveId, decision, amount: toDbAmount(move.amount), transactionIds: move.transactionIds })
+      .onConflictDoNothing()
+      .returning({ id: detectedMoveDecisions.id });
+    if (!claimed.length) return "already_decided" as const;
+    if (decision === "confirmed") {
+      const [c] = await tx
+        .insert(goalContributions)
+        .values({ goalId: g.id, userId, amount: toDbAmount(move.amount), contributedOn: move.date, note: "Detected move", source: "detected" })
+        .returning({ id: goalContributions.id });
+      await tx.update(detectedMoveDecisions).set({ contributionId: c.id }).where(eq(detectedMoveDecisions.id, claimed[0].id));
+    }
+    return null;
   });
 }
 
