@@ -5,7 +5,8 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { requireAuth } from "../auth/plugin.js";
-import { createChallenge, deleteChallenge, getChallenge, joinChallenge, leaveChallenge, listChallenges } from "../lib/challenges/db.js";
+import { createChallenge, deleteChallenge, getChallenge, joinChallenge, leaveChallenge, listChallenges, previewChallenge, rotateInviteLink } from "../lib/challenges/db.js";
+import { notFound } from "../lib/errors.js";
 import { CHALLENGE_KINDS, CHALLENGE_MAX_INVITES, CHALLENGE_NAME_MAX } from "../lib/challenges/rules.js";
 
 const UUID = z.string().uuid();
@@ -46,6 +47,25 @@ export async function challengeRoutes(fastify: FastifyInstance) {
       const view = await joinChallenge(req.userId!, req.body.token, req.body.goalId);
       req.log.info({ userId: req.userId, challengeId: view.id }, "challenge joined");
       return view;
+    },
+  );
+
+  app.get(
+    "/challenges/preview",
+    { preHandler: requireAuth, schema: { querystring: z.object({ t: z.string().max(200).default("") }) } },
+    async (req) => {
+      if (req.query.t.length < 10) throw notFound(); // same answer as an unknown token
+      return previewChallenge(req.userId!, req.query.t);
+    },
+  );
+
+  app.post(
+    "/challenges/:id/invites/:memberId/link",
+    { preHandler: requireAuth, schema: { params: z.object({ id: UUID, memberId: UUID }) } },
+    async (req) => {
+      const out = await rotateInviteLink(req.userId!, req.params.id, req.params.memberId);
+      req.log.info({ userId: req.userId, challengeId: req.params.id, memberId: out.memberId }, "challenge invite link rotated");
+      return out;
     },
   );
 

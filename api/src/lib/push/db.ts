@@ -46,6 +46,30 @@ export async function deleteSubscription(userId: string, endpoint: string): Prom
   return del.length > 0;
 }
 
+/** How many push subscriptions the user has. */
+export async function countSubscriptions(userId: string): Promise<number> {
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+  return r?.n ?? 0;
+}
+
+// `POST /push/test` budget: ≤ 3 per user per rolling hour. In-process memory
+// (one api container; resets on restart, per-replica if scaled out), no DB.
+export const TEST_PUSHES_PER_HOUR = 3;
+const HOUR_MS = 3_600_000;
+const testLog = new Map<string, number[]>();
+export function takeTestPushBudget(userId: string, now = Date.now()): boolean {
+  const recent = (testLog.get(userId) ?? []).filter((t) => now - t < HOUR_MS);
+  if (recent.length >= TEST_PUSHES_PER_HOUR) {
+    testLog.set(userId, recent);
+    return false;
+  }
+  testLog.set(userId, [...recent, now]);
+  if (testLog.size > 10_000) for (const [k, v] of testLog) if (!v.some((t) => now - t < HOUR_MS)) testLog.delete(k);
+  return true;
+}
+/** Tests only. */
+export const resetTestPushBudget = () => testLog.clear();
+
 /** Sends one payload to every subscription of the user; deletes the ones the service says are gone. */
 export async function pushToUser(userId: string, payload: PushPayload, now: Date = new Date()): Promise<{ sent: number; gone: number; failed: number }> {
   const vapid = vapidConfig();
