@@ -433,6 +433,25 @@ export function noSpendStreak(txns: readonly Txn[], currency: string, today: str
 }
 
 /**
+ * 0015 friend challenges: days in [from, min(to, through)] with no discretionary
+ * spend debit, where through = min(yesterday, newest transaction date) exactly as
+ * in `noSpendStreak` (unposted days don't count). Frozen weeks count as spend-free.
+ */
+export function noSpendDaysIn(txns: readonly Txn[], currency: string, today: string, from: string, to: string, frozenWeeks: readonly string[] = []): number {
+  const yesterday = addDays(today, -1);
+  const rows = usable(txns, currency).filter((t) => t.postedOn <= yesterday);
+  if (!rows.length) return 0;
+  const through = rows.reduce((m, t) => (t.postedOn > m ? t.postedOn : m), rows[0].postedOn);
+  const end = to < through ? to : through;
+  if (end < from) return 0;
+  const frozen = new Set(frozenWeeks);
+  const spendDays = new Set(rows.filter(isDiscretionary).map((t) => t.postedOn).filter((d) => !frozen.has(weekStart(d))));
+  let days = 0;
+  for (let i = 0, n = daysBetween(from, end); i <= n; i++) if (!spendDays.has(addDays(from, i))) days++;
+  return days;
+}
+
+/**
  * The week (its Monday) a streak freeze should cover: the most recent week in the
  * streak window (up to yesterday) with a discretionary spend day that isn't frozen
  * yet, else the current week. null = that week is already frozen.

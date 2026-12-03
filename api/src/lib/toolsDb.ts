@@ -27,6 +27,8 @@ import {
   computeSavingRules,
   findSubscription,
   freezeTarget,
+  noSpendDaysIn,
+  noSpendStreak,
   ruleHits,
   rulesNeedFrom,
   STREAK_WINDOW_DAYS,
@@ -120,8 +122,18 @@ export function goalAccountView(g: typeof savingsGoals.$inferSelect) {
 export async function loadGoals(userId: string, today: string) {
   const [goals, contribs] = await Promise.all([
     db.select().from(savingsGoals).where(eq(savingsGoals.userId, userId)).orderBy(asc(savingsGoals.createdAt)),
-    db.select().from(goalContributions).where(eq(goalContributions.userId, userId)).orderBy(desc(goalContributions.contributedOn), desc(goalContributions.createdAt)),
+    db
+      .select({ c: goalContributions, contributorName: users.displayName })
+      .from(goalContributions)
+      .leftJoin(users, eq(users.id, goalContributions.contributorId))
+      .where(eq(goalContributions.userId, userId))
+      .orderBy(desc(goalContributions.contributedOn), desc(goalContributions.createdAt))
+      .then((rows) => rows.map((r) => ({ ...r.c, contributorName: r.contributorName }))),
   ]);
+  // 0015: a household member's contribution names them; "Former member" once their account is gone.
+  const contributorOf = (c: { source: string | null; contributorId: string | null; contributorName: string | null }) =>
+    c.source === "member" ? { userId: c.contributorId, displayName: c.contributorId ? (c.contributorName ?? "Former member") : "Former member" } : null;
+  const sourceOf = (s: string | null) => contributionSource(s) ?? (s === "member" ? ("member" as const) : null);
   return goals.map((g) => {
     const mine = contribs.filter((c) => c.goalId === g.id);
     const list = mine.map((c) => ({ amount: num(c.amount), contributedOn: c.contributedOn }));
@@ -134,11 +146,20 @@ export async function loadGoals(userId: string, today: string) {
       targetAmount: num(g.targetAmount),
       targetDate: g.targetDate,
       currency: g.currency,
+      shared: g.shared,
       createdAt: g.createdAt.toISOString(),
       ...weeklyPace(input, today),
       progress: goalProgress(input, today),
       account: goalAccountView(g),
-      contributions: mine.slice(0, 50).map((c) => ({ id: c.id, amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, source: contributionSource(c.source), createdAt: c.createdAt.toISOString() })),
+      contributions: mine.slice(0, 50).map((c) => ({
+        id: c.id,
+        amount: num(c.amount),
+        contributedOn: c.contributedOn,
+        note: c.note,
+        source: sourceOf(c.source),
+        contributor: contributorOf(c),
+        createdAt: c.createdAt.toISOString(),
+      })),
     };
   });
 }
@@ -199,6 +220,21 @@ export async function useStreakFreeze(userId: string, currency: string, today: s
   if (!week) return "already_frozen";
   const ins = await db.insert(streakFreezes).values({ userId, month: monthOf(today), weekStart: week }).onConflictDoNothing().returning({ id: streakFreezes.id });
   return ins.length ? null : "no_freezes_left";
+}
+
+/**
+ * 0015: the no-spend streak (same as GET /saving-rules) plus the rows it was
+ * built from (the push "streak at risk" check needs today's rows). Scoped to the caller.
+ */
+export async function loadStreakState(userId: string, currency: string, today: string) {
+  const [txns, freezes] = await Promise.all([loadTxns(userId, currency, addDays(today, -STREAK_WINDOW_DAYS), today), streakFreezeState(db, userId, today)]);
+  return { streak: noSpendStreak(txns, currency, today, freezes.frozenWeeks), txns };
+}
+
+/** 0015 friend challenges: discretionary-free days in [from, to] (streak definition). Scoped to the caller. */
+export async function loadNoSpendDays(userId: string, currency: string, today: string, from: string, to: string): Promise<number> {
+  const [txns, freezes] = await Promise.all([loadTxns(userId, currency, from, today), streakFreezeState(db, userId, today)]);
+  return noSpendDaysIn(txns, currency, today, from, to, freezes.frozenWeeks);
 }
 
 /** cancelled_subscription: the detected subscription for `match` (from 400 days back), or null. */

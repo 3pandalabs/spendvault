@@ -66,6 +66,10 @@ export const users = pgTable("users", {
   // 0013: PennyVault weekly nudge (opt-in) + the week's Monday last claimed.
   pennyvaultNudge: boolean("pennyvault_nudge").notNull().default(false),
   lastPennyvaultNudge: text("last_pennyvault_nudge"),
+  // 0015 PennyVault web push (opt-in) + claims: the week's Monday / the local date last pushed.
+  pennyvaultPush: boolean("pennyvault_push").notNull().default(false),
+  lastPushWeekly: text("last_push_weekly"),
+  lastPushStreak: text("last_push_streak"),
   // 0007: Better deals (lib/deals). Hidden = the user turned the feature off; ZIP optional (NULL = nationwide only).
   dealsHidden: boolean("deals_hidden").notNull().default(false),
   dealsZip: text("deals_zip"),
@@ -487,6 +491,7 @@ export const savingsGoals = pgTable(
     accountUrl: text("account_url"), // https only
     accountLinkedAccountId: uuid("account_linked_account_id").references(() => accounts.id, { onDelete: "set null" }),
     accountSince: date("account_since"),
+    shared: boolean("shared").notNull().default(false), // 0015: visible to the owner's household
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: createdAt(),
   },
@@ -502,7 +507,8 @@ export const goalContributions = pgTable(
     amount: numeric("amount", { precision: 14, scale: 2 }).notNull(), // negative = withdrawal
     contributedOn: date("contributed_on").notNull(),
     note: text("note"),
-    source: text("source"), // 0011: 'rules' = settled from saving rules; 0014: 'detected' = confirmed detected move; null = logged by hand
+    source: text("source"), // 0011: 'rules' = settled from saving rules; 0014: 'detected' = confirmed detected move; 0015: 'member' = a household member; null = by hand
+    contributorId: uuid("contributor_id").references(() => users.id, { onDelete: "set null" }), // 0015, source = 'member'
     createdAt: createdAt(),
   },
   (t) => [index("goal_contributions_goal").on(t.goalId, t.contributedOn)],
@@ -587,6 +593,7 @@ export const askUsage = pgTable(
     outputTokens: integer("output_tokens").notNull().default(0),
     toolCalls: integer("tool_calls").notNull().default(0),
     ok: boolean("ok").notNull().default(true),
+    feature: text("feature").notNull().default("ask"), // 0015: ask | coach
     createdAt: createdAt(),
   },
   (t) => [index("ask_usage_user_created").on(t.userId, t.createdAt)],
@@ -728,3 +735,56 @@ export const bankEvents = pgTable("bank_events", {
   connectionId: uuid("connection_id"),
   createdAt: createdAt(),
 });
+
+// ---------------------------------------------------------------- PennyVault social (0015)
+
+// Web push subscriptions (one per browser endpoint).
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("push_subscriptions_endpoint").on(t.endpoint), index("push_subscriptions_user").on(t.userId)],
+);
+
+// Friend challenges: progress shown to others is a percent only (lib/challenges/*).
+export const challenges = pgTable(
+  "challenges",
+  {
+    id: id(),
+    ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: text("kind").notNull(), // no_spend_days | rule_hits | goal_percent
+    target: integer("target").notNull(),
+    startsOn: date("starts_on").notNull(),
+    endsOn: date("ends_on").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("challenges_owner").on(t.ownerId)],
+);
+
+export const challengeMembers = pgTable(
+  "challenge_members",
+  {
+    id: id(),
+    challengeId: uuid("challenge_id").notNull().references(() => challenges.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }), // null until joined
+    status: text("status").notNull().default("invited"), // invited | joined
+    invitedEmail: text("invited_email"),
+    tokenHash: text("token_hash"), // sha256 of the join token; null once joined
+    goalId: uuid("goal_id").references(() => savingsGoals.id, { onDelete: "set null" }), // goal_percent
+    joinedAt: timestamp("joined_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("challenge_members_challenge").on(t.challengeId),
+    index("challenge_members_user").on(t.userId),
+    uniqueIndex("challenge_members_challenge_user").on(t.challengeId, t.userId),
+    uniqueIndex("challenge_members_token").on(t.tokenHash),
+  ],
+);

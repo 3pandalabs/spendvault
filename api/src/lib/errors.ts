@@ -12,6 +12,7 @@ export const ERROR_STATUS = {
   ALREADY_SUBMITTED: 409,
   CONFLICT: 409,
   WINDOW_PASSED: 409,
+  RATE_LIMITED: 429,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;

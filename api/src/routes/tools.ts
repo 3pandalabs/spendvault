@@ -10,6 +10,7 @@ import { db } from "../db/index.js";
 import { accounts, askUsage, goalContributions, receipts, refundWatches, savingsGoals, transactions } from "../db/schema.js";
 import { env } from "../env.js";
 import { askDataFor } from "../lib/ask/db.js";
+import { askClient } from "../lib/ask/client.js";
 import { askSpendVault, MAX_QUESTION_CHARS } from "../lib/ask/run.js";
 import { globalLimiter } from "../plugins/rateLimit.js";
 import { invalid, notFound } from "../lib/errors.js";
@@ -19,6 +20,7 @@ import { todayFor } from "../lib/userTime.js";
 import { GOAL_TEMPLATES } from "../lib/insights/goals.js";
 import { planOf, requirePlus } from "../lib/billing/entitlements.js";
 import { hasFeature, limitsFor, plusRequired } from "../lib/plan.js";
+import { membershipOf } from "../lib/household/db.js";
 
 const UUID = z.string().uuid();
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -38,8 +40,7 @@ export function isHttpsUrl(s: string): boolean {
 export const ASK_DAILY_LIMIT = 20;
 const askGlobal = globalLimiter(600, 60 * 60_000); // whole API: 600 questions/hour ceiling
 
-let client: Anthropic | null = null;
-const llm = () => (env.ANTHROPIC_API_KEY ? (client ??= new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 60_000 })) : null);
+const llm = askClient;
 
 async function basics(userId: string) {
   const u = await userBasicsRow(userId);
@@ -51,7 +52,7 @@ async function askedToday(userId: string): Promise<number> {
   const [r] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(askUsage)
-    .where(and(eq(askUsage.userId, userId), gt(askUsage.createdAt, sql`now() - interval '24 hours'`)));
+    .where(and(eq(askUsage.userId, userId), eq(askUsage.feature, "ask"), gt(askUsage.createdAt, sql`now() - interval '24 hours'`)));
   return r?.n ?? 0;
 }
 
@@ -253,10 +254,16 @@ export async function toolRoutes(fastify: FastifyInstance) {
     return reply.code(201).send(await goalView(userId, g.id, today));
   });
 
-  app.patch("/goals/:id", { preHandler: requireAuth, schema: { params: z.object({ id: UUID }), body: goalBody.partial().strict() } }, async (req) => {
+  app.patch("/goals/:id", { preHandler: requireAuth, schema: { params: z.object({ id: UUID }), body: goalBody.extend({ shared: z.boolean() }).partial().strict() } }, async (req) => {
     const userId = req.userId!;
     const { today } = await basics(userId);
     const b = req.body;
+    // 0015 shared goals: sharing needs a household (the caller's own goal only: the update below is owner-scoped).
+    if (b.shared === true && !(await membershipOf(userId))) {
+      const [own] = await db.select({ id: savingsGoals.id }).from(savingsGoals).where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, userId))).limit(1);
+      if (!own) throw notFound();
+      throw invalid("not_in_household");
+    }
     let account = {};
     if (b.account !== undefined) {
       const [cur] = await db
@@ -276,6 +283,7 @@ export async function toolRoutes(fastify: FastifyInstance) {
         ...(b.targetDate !== undefined ? { targetDate: b.targetDate } : {}),
         ...(b.emoji !== undefined ? { emoji: emojiOf(b.emoji) } : {}),
         ...(b.template !== undefined ? { template: b.template } : {}),
+        ...(b.shared !== undefined ? { shared: b.shared } : {}),
         updatedAt: new Date(),
       })
       .where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, req.userId!)))

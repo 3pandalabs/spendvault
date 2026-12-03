@@ -2,7 +2,7 @@
 // Logs ids only (never emails or names).
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { householdInvites, householdMembers, households, users } from "../../db/schema.js";
+import { householdInvites, householdMembers, households, savingsGoals, users } from "../../db/schema.js";
 import { env } from "../../env.js";
 import { randomToken, sha256Hex } from "../crypto.js";
 import { conflict, DomainError, invalid, notFound } from "../errors.js";
@@ -154,6 +154,8 @@ export async function leaveHousehold(userId: string): Promise<void> {
   const m = await membershipOf(userId);
   if (!m) throw notFound();
   await db.delete(householdMembers).where(eq(householdMembers.userId, userId));
+  // 0015: the leaver's shared goals stop being shared (reads also check current membership).
+  await db.update(savingsGoals).set({ shared: false }).where(and(eq(savingsGoals.userId, userId), eq(savingsGoals.shared, true)));
   const rest = await membersOf(m.householdId);
   if (rest.length === 0) {
     await db.delete(households).where(eq(households.id, m.householdId));
