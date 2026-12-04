@@ -349,7 +349,7 @@ export async function meRoutes(fastify: FastifyInstance) {
           .select({ i: receiptItems, r: receipts })
           .from(receiptItems)
           .innerJoin(receipts, eq(receipts.id, receiptItems.receiptId))
-          .where(and(eq(receiptItems.userId, userId), sql`${receipts.purchasedOn} BETWEEN ${from}::date AND ${to}::date`, sql`${receiptItems.tags} && ${tagArr}`))
+          .where(and(eq(receiptItems.userId, userId), isNull(receipts.duplicateOf), sql`${receipts.purchasedOn} BETWEEN ${from}::date AND ${to}::date`, sql`${receiptItems.tags} && ${tagArr}`))
           .orderBy(receipts.purchasedOn, receiptItems.position),
       ]);
       const pick = (t: string[] | null) => (t ?? []).filter(isTaxTag).join(" ");

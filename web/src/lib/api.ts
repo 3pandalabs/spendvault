@@ -345,7 +345,8 @@ export function uploadDocuments(
     form.append("password", opts.password);
     form.append("savePassword", opts.savePassword ? "true" : "false");
   }
-  return call<{ items: Document[] }>("/documents", { method: "POST", form });
+  // duplicate: this exact file was already uploaded (the existing document comes back).
+  return call<{ items: Array<Document & { duplicate?: boolean }> }>("/documents", { method: "POST", form });
 }
 export const retryDocument = (id: string, b: { password?: string; savePassword?: boolean } = {}) =>
   call<Document>(`/documents/${enc(id)}/retry`, { method: "POST", body: b });
@@ -393,6 +394,8 @@ export const confirmReceipt = (id: string) => call<ReceiptDetail>(`/receipts/${e
 export const unlinkReceipt = (id: string) => call<ReceiptDetail>(`/receipts/${enc(id)}/unlink`, { method: "POST" });
 export const extractReceipt = (id: string) => call<ReceiptDetail>(`/receipts/${enc(id)}/extract`, { method: "POST" });
 export const rematchReceipts = () => call<{ matched: number }>("/receipts/rematch", { method: "POST" });
+/** "Keep both": not a duplicate after all (0018). */
+export const keepReceipt = (id: string) => call<ReceiptDetail>(`/receipts/${enc(id)}/keep`, { method: "POST" });
 export const deleteReceipt = (id: string) => call<void>(`/receipts/${enc(id)}`, { method: "DELETE" });
 
 /** The decrypted receipt image as a blob (bearer-authenticated, so no plain <img src>). */

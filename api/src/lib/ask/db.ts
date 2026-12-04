@@ -26,6 +26,7 @@ export function askDataFor(userId: string, currency: string, today: string, mont
             eq(receiptItems.userId, userId),
             eq(receipts.userId, userId),
             eq(receipts.currency, currency),
+            isNull(receipts.duplicateOf), // 0018: likely duplicates never count
             or(isNull(receipts.purchasedOn), and(gte(receipts.purchasedOn, from), lte(receipts.purchasedOn, to))),
           ),
         )

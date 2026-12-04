@@ -11,6 +11,7 @@ import { num, toDbAmount, toNum } from "../money.js";
 import { amountTolerance, looseScore, matchWindow, pickMatch, type MatchCandidate, type MatchReceipt } from "./match.js";
 import { allocateItems, type ItemizedTxn, type SplitItem, type SplitPart } from "./split.js";
 import type { ReceiptExtraction } from "./llm.js";
+import { findDuplicate, type DupReceipt } from "./duplicates.js";
 
 export type ReceiptRow = typeof receipts.$inferSelect;
 export type ReceiptItemRow = typeof receiptItems.$inferSelect;
@@ -113,7 +114,8 @@ export async function matchReceipt(userId: string, receiptId: string): Promise<b
     .innerJoin(documents, eq(documents.id, receipts.documentId))
     .where(and(eq(receipts.id, receiptId), eq(receipts.userId, userId)))
     .limit(1);
-  if (!row || row.r.transactionId) return false;
+  // A likely duplicate (0018) is never auto-matched: the original gets the charge.
+  if (!row || row.r.transactionId || row.r.duplicateOf) return false;
   const mr = toMatchReceipt(row.r, row.createdAt.toISOString().slice(0, 10));
   if (!mr) return false;
   const best = pickMatch(mr, await loadCandidates(userId, receiptId, mr));
@@ -122,7 +124,7 @@ export async function matchReceipt(userId: string, receiptId: string): Promise<b
     const done = await db
       .update(receipts)
       .set({ transactionId: best.id, matchStatus: "auto", matchedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(receipts.id, receiptId), eq(receipts.userId, userId), isNull(receipts.transactionId)))
+      .where(and(eq(receipts.id, receiptId), eq(receipts.userId, userId), isNull(receipts.transactionId), isNull(receipts.duplicateOf)))
       .returning({ id: receipts.id });
     return done.length > 0;
   } catch (err) {
@@ -151,7 +153,7 @@ export async function rematchReceiptsForUser(userId: string): Promise<number> {
   const open = await db
     .select({ id: receipts.id })
     .from(receipts)
-    .where(and(eq(receipts.userId, userId), isNull(receipts.transactionId), isNotNull(receipts.total)))
+    .where(and(eq(receipts.userId, userId), isNull(receipts.transactionId), isNotNull(receipts.total), isNull(receipts.duplicateOf)))
     .orderBy(asc(receipts.createdAt))
     .limit(200);
   let matched = 0;
@@ -177,6 +179,141 @@ export async function candidatesFor(userId: string, r: ReceiptRow, receivedOn: s
     .slice(0, 10);
 }
 
+// ---------------------------------------------------------------- content duplicates (0018)
+
+const toDup = (r: ReceiptRow, lineTotals: number[]): DupReceipt => ({
+  id: r.id,
+  currency: r.currency,
+  purchasedOn: r.purchasedOn,
+  total: toNum(r.total),
+  tax: toNum(r.tax),
+  lineTotals,
+  createdAt: r.createdAt,
+});
+
+async function lineTotalsOf(userId: string, ids: string[]): Promise<Map<string, number[]>> {
+  const out = new Map<string, number[]>();
+  if (!ids.length) return out;
+  const rows = await db
+    .select({ receiptId: receiptItems.receiptId, lineTotal: receiptItems.lineTotal })
+    .from(receiptItems)
+    .where(and(eq(receiptItems.userId, userId), inArray(receiptItems.receiptId, ids)));
+  for (const r of rows) out.set(r.receiptId, [...(out.get(r.receiptId) ?? []), num(r.lineTotal)]);
+  return out;
+}
+
+/**
+ * Flag (or clear) one receipt as a likely duplicate of an OLDER, unflagged receipt
+ * of the same user (`duplicates.ts`). Never touches the older receipt. Skips
+ * receipts the user kept ("keep both") or linked by hand; an auto link on a newly
+ * flagged receipt is cleared so the charge can go to the original. Returns the
+ * original's id, or null.
+ */
+export async function checkDuplicate(userId: string, receiptId: string): Promise<string | null> {
+  const [r] = await db.select().from(receipts).where(and(eq(receipts.id, receiptId), eq(receipts.userId, userId))).limit(1);
+  if (!r) return null;
+  let found: string | null = null;
+  const exempt = r.duplicateKept || (r.transactionId !== null && r.matchStatus === "confirmed");
+  if (!exempt && r.total !== null && r.purchasedOn) {
+    const cands = await db
+      .select()
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.userId, userId),
+          ne(receipts.id, r.id),
+          isNull(receipts.duplicateOf),
+          eq(receipts.currency, r.currency),
+          eq(receipts.purchasedOn, r.purchasedOn),
+          eq(receipts.total, r.total),
+        ),
+      )
+      .limit(20);
+    if (cands.length) {
+      const lines = await lineTotalsOf(userId, [r.id, ...cands.map((c) => c.id)]);
+      found = findDuplicate(toDup(r, lines.get(r.id) ?? []), cands.map((c) => toDup(c, lines.get(c.id) ?? [])))?.id ?? null;
+    }
+  }
+  if (found === r.duplicateOf) return found;
+  await db
+    .update(receipts)
+    .set({
+      duplicateOf: found,
+      ...(found && r.transactionId && r.matchStatus === "auto" ? { transactionId: null, matchStatus: "unmatched" as const, matchedAt: null } : {}),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(receipts.id, r.id), eq(receipts.userId, userId)));
+  if (found) ingestLog.info({ receiptId: r.id, duplicateOf: found }, "receipt flagged as likely duplicate");
+  return found;
+}
+
+/**
+ * Re-check receipts after the receipt they were flagged against changed or was
+ * deleted (`ids` = its former duplicates): oldest first, so the first one can
+ * become the new original for the rest. Unflagged ones are then auto-matched.
+ */
+export async function recheckDuplicates(userId: string, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  const rows = await db
+    .select({ id: receipts.id })
+    .from(receipts)
+    .where(and(eq(receipts.userId, userId), inArray(receipts.id, ids), eq(receipts.duplicateKept, false)))
+    .orderBy(asc(receipts.createdAt), asc(receipts.id));
+  if (!rows.length) return;
+  await db
+    .update(receipts)
+    .set({ duplicateOf: null, updatedAt: new Date() })
+    .where(and(eq(receipts.userId, userId), inArray(receipts.id, rows.map((r) => r.id))));
+  for (const { id } of rows) {
+    try {
+      if (!(await checkDuplicate(userId, id))) await matchReceipt(userId, id);
+    } catch (err) {
+      ingestLog.warn({ receiptId: id, err: errKind(err) }, "receipt duplicate re-check failed");
+    }
+  }
+}
+
+/**
+ * After a receipt's total/date/tax changed (extraction, re-extraction, manual edit):
+ * flag/clear it, re-check the receipts flagged against it, and check its other
+ * unflagged look-alikes too (photos of one receipt are read in any order, so a
+ * newer one may have been read first). Returns what this receipt duplicates, or null.
+ */
+export async function refreshDuplicates(userId: string, receiptId: string): Promise<string | null> {
+  const found = await checkDuplicate(userId, receiptId);
+  await recheckDuplicates(userId, await duplicatesOf(userId, receiptId));
+  const [r] = await db.select().from(receipts).where(and(eq(receipts.id, receiptId), eq(receipts.userId, userId))).limit(1);
+  if (r && r.total !== null && r.purchasedOn) {
+    const lookalikes = await db
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.userId, userId),
+          ne(receipts.id, r.id),
+          isNull(receipts.duplicateOf),
+          eq(receipts.duplicateKept, false),
+          eq(receipts.currency, r.currency),
+          eq(receipts.purchasedOn, r.purchasedOn),
+          eq(receipts.total, r.total),
+        ),
+      )
+      .orderBy(asc(receipts.createdAt), asc(receipts.id))
+      .limit(20);
+    for (const x of lookalikes) await checkDuplicate(userId, x.id);
+  }
+  return found;
+}
+
+/** Ids of receipts currently flagged as duplicates of `originalId`. */
+export async function duplicatesOf(userId: string, originalId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: receipts.id })
+    .from(receipts)
+    .where(and(eq(receipts.userId, userId), eq(receipts.duplicateOf, originalId)));
+  return rows.map((r) => r.id);
+}
+
 // ---------------------------------------------------------------- dashboard splits
 
 /** Item splits for matched transactions in [from, to] whose receipts add up. */
@@ -200,6 +337,7 @@ export async function loadItemizedTxns(userId: string, from: string, to: string)
         eq(transactions.userId, userId),
         inArray(receipts.matchStatus, ["auto", "confirmed"] satisfies ReceiptMatchStatus[]),
         eq(receipts.itemsReconciled, true),
+        isNull(receipts.duplicateOf),
         eq(transactions.categoryLocked, false),
         isNull(transactions.supersededBy),
         eq(transactions.pending, false),
@@ -229,27 +367,40 @@ export function receiptSplits(grouped: ReadonlyMap<string, ItemizedTxn>): Map<st
 /** Receipt counts for the dashboard prompts (all time). */
 export async function receiptCounts(userId: string) {
   const rows = await db
-    .select({ match: receipts.matchStatus, status: receipts.status, n: sql<number>`count(*)::int` })
+    .select({ match: receipts.matchStatus, status: receipts.status, dup: sql<boolean>`(${receipts.duplicateOf} IS NOT NULL)`, n: sql<number>`count(*)::int` })
     .from(receipts)
     .where(eq(receipts.userId, userId))
-    .groupBy(receipts.matchStatus, receipts.status);
+    .groupBy(receipts.matchStatus, receipts.status, sql`(${receipts.duplicateOf} IS NOT NULL)`);
   let total = 0;
   let matched = 0;
   let pendingExtraction = 0;
+  let duplicates = 0;
   for (const r of rows) {
+    // Likely duplicates (0018) only count as `duplicates`.
+    if (r.dup) {
+      duplicates += r.n;
+      continue;
+    }
     total += r.n;
     if (r.match !== "unmatched") matched += r.n;
     if (r.status === "pending_extraction") pendingExtraction += r.n;
   }
-  return { total, matched, unmatched: total - matched, pendingExtraction };
+  return { total, matched, unmatched: total - matched, pendingExtraction, duplicates };
 }
 
 // ---------------------------------------------------------------- views
 
 type ReceiptDocFields = Pick<DocRow, "source" | "filename" | "mimeType" | "contentEnc">;
 
-/** The `Receipt` shape from ROUTES.md. */
-export function receiptView(r: ReceiptRow, d: Pick<ReceiptDocFields, "source" | "filename" | "mimeType"> & { hasOriginal: boolean }, itemCount: number) {
+/** `Receipt.duplicateOf`: the older receipt this one looks like (0018). */
+export type DuplicateOfView = { id: string; merchant: string | null; purchasedOn: string | null; total: number | null };
+
+/** The `Receipt` shape from ROUTES.md. `duplicateOf` comes from `receiptDocColumns`. */
+export function receiptView(
+  r: ReceiptRow,
+  d: Pick<ReceiptDocFields, "source" | "filename" | "mimeType"> & { hasOriginal: boolean; duplicateOf?: DuplicateOfView | null },
+  itemCount: number,
+) {
   return {
     id: r.id,
     documentId: r.documentId,
@@ -273,7 +424,12 @@ export function receiptView(r: ReceiptRow, d: Pick<ReceiptDocFields, "source" | 
     returnDays: r.returnDays,
     warrantyUntil: r.warrantyUntil,
     createdAt: r.createdAt.toISOString(),
+    duplicateOf: r.duplicateOf && d.duplicateOf ? duplicateOfView(d.duplicateOf) : null,
   };
+}
+
+function duplicateOfView(x: DuplicateOfView): DuplicateOfView {
+  return { id: x.id, merchant: x.merchant ?? null, purchasedOn: x.purchasedOn ?? null, total: x.total == null ? null : Number(x.total) };
 }
 
 /** The `ReceiptItem` shape from ROUTES.md. */
@@ -297,6 +453,9 @@ export const receiptDocColumns = {
   mimeType: documents.mimeType,
   hasOriginal: sql<boolean>`${documents.contentEnc} IS NOT NULL`,
   createdAt: documents.createdAt,
+  // 0018 Receipt.duplicateOf. Correlated columns qualified by hand (see receiptItemCount); same user only.
+  duplicateOf: sql<DuplicateOfView | null>`(SELECT json_build_object('id', o.id, 'merchant', o.merchant, 'purchasedOn', o.purchased_on::text, 'total', o.total::float8)
+    FROM receipts o WHERE o.id = "receipts"."duplicate_of" AND o.user_id = "receipts"."user_id")`,
 };
 
 // Qualified by hand: in a select list drizzle renders ${receipts.id} as a bare "id", which binds to i.id.

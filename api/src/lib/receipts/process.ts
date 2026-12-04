@@ -9,7 +9,7 @@ import { documents, receipts, users } from "../../db/schema.js";
 import type { FileType } from "../ingest/classify.js";
 import type { LlmClient } from "../ingest/llm.js";
 import { errKind, ingestLog } from "../ingest/log.js";
-import { ensureReceipt, matchReceipt, saveExtraction } from "./db.js";
+import { ensureReceipt, matchReceipt, refreshDuplicates, saveExtraction } from "./db.js";
 import { extractReceiptWithLlm, type ReceiptInput } from "./llm.js";
 
 type DocRow = typeof documents.$inferSelect;
@@ -104,7 +104,15 @@ export async function processReceipt(
       .where(eq(documents.id, doc.id));
   });
   ingestLog.info({ documentId: doc.id, receiptId: receipt.id, items: ex.items.length, reconciled: ex.itemsReconciled ?? "n/a" }, "receipt extracted");
-  if (ok) {
+  // 0018: another photo of a receipt we already have? Flag it (the older one is
+  // never changed) and don't match it, so the charge isn't claimed twice.
+  let duplicateOf: string | null = null;
+  try {
+    duplicateOf = await refreshDuplicates(doc.userId, receipt.id);
+  } catch (err) {
+    ingestLog.warn({ receiptId: receipt.id, err: errKind(err) }, "receipt duplicate check failed");
+  }
+  if (ok && !duplicateOf) {
     try {
       await matchReceipt(doc.userId, receipt.id);
     } catch (err) {

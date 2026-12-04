@@ -376,6 +376,8 @@ export type Dashboard = {
     matched: number;
     unmatched: number;
     pendingExtraction: number;
+    /** 0018: receipts flagged as likely duplicates (left out of the other counts). */
+    duplicates?: number;
     itemized: { txnCount: number; amount: number; byCategory: Array<{ category: CategoryKey; label: string; amount: number }> };
   };
   scope?: "me" | "household";
@@ -562,7 +564,11 @@ export type Receipt = {
   returnDays?: number | null;
   warrantyUntil?: string | null;
   createdAt: string;
+  /** 0018: likely the same purchase as this older receipt (never matched, left out of totals until resolved). */
+  duplicateOf?: ReceiptDuplicateOf | null;
 };
+
+export type ReceiptDuplicateOf = { id: string; merchant: string | null; purchasedOn: string | null; total: number | null };
 
 export type ReceiptItem = {
   id: string;

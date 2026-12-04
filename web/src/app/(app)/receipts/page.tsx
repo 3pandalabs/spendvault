@@ -2,11 +2,11 @@
 
 import { CalendarClock, Copy, Link2, Mail, ReceiptText, RefreshCw, Share2, TrendingDown, TrendingUp } from "lucide-react";
 import Link from "@/components/Link";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { delay, Eyebrow } from "@/components/app-ui";
 import { SOURCE_META } from "@/components/bits";
 import { CopyButton, EmptyState, ErrorText, LoadError, Loading, PageHeader, Panel, PanelTitle, Skeleton, Spinner } from "@/components/common";
-import { AddReceiptButton, duplicateReceiptIds, ReceiptBadges, ReceiptDropZone } from "@/components/receipts";
+import { AddReceiptButton, DuplicateBanner, duplicateLabel, ReceiptBadges, ReceiptDropZone } from "@/components/receipts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { errorMessage, getPriceTracks, getReturns, isPlusRequired, listReceipts, rematchReceipts } from "@/lib/api";
@@ -14,7 +14,7 @@ import { PlusRequiredNote } from "@/components/plus";
 import { fmtDate, fmtDay, fmtTimestamp, moneyExact } from "@/lib/format";
 import { useAsync, usePoll } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
-import type { PriceTrack, Receipt, RefundWatch } from "@/lib/types";
+import type { Document, PriceTrack, Receipt, RefundWatch } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Filter = "all" | "matched" | "unmatched";
@@ -46,12 +46,26 @@ export default function ReceiptsPage() {
   const extra = more?.key === filter ? more : null;
   const items = [...(first.data?.items ?? []), ...(extra?.items ?? [])];
   const cursor = extra ? extra.cursor : (first.data?.nextCursor ?? null);
-  const dupes = duplicateReceiptIds(items);
-  usePoll(first.reload, 5000, items.some((r) => r.status === "processing"));
+  // Receipts just uploaded here: keep polling until they're read, then say right
+  // away if one looks like a receipt we already have (API duplicateOf, 0018).
+  const [watching, setWatching] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!watching) return;
+    const t = window.setTimeout(() => setWatching(null), 3 * 60_000);
+    return () => window.clearTimeout(t);
+  }, [watching]);
+  const watched = watching ? items.filter((r) => watching.has(r.documentId)) : [];
+  const stillReading = !!watching && (watched.length < watching.size || watched.some((r) => r.status === "processing"));
+  const justFlagged = watched.filter((r) => r.duplicateOf);
+  usePoll(first.reload, stillReading ? 4000 : 5000, stillReading || items.some((r) => r.status === "processing"));
 
   const refresh = () => {
     setMore(null);
     first.reload();
+  };
+  const onUploaded = (docs: Document[]) => {
+    setWatching(new Set(docs.filter((d) => d.kind === "receipt").map((d) => d.id)));
+    refresh();
   };
 
   async function loadMore() {
@@ -89,7 +103,7 @@ export default function ReceiptsPage() {
           </>
         }
         subtitle="Snap, upload or forward receipts. We read the line items, match each receipt to its card or bank charge, and split that charge by what you bought."
-        actions={<AddReceiptButton onUploaded={refresh} />}
+        actions={<AddReceiptButton onUploaded={onUploaded} />}
       />
 
       {!me.llmEnabled ? (
@@ -99,7 +113,19 @@ export default function ReceiptsPage() {
         </p>
       ) : null}
 
-      <WaysIn address={me.forwardingAddress} onUploaded={refresh} />
+      <WaysIn address={me.forwardingAddress} onUploaded={onUploaded} />
+
+      {justFlagged.length ? (
+        <div role="alert" className="mt-4 flex items-start gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+          <Copy className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
+          <p>
+            {justFlagged.length === 1 && justFlagged[0].duplicateOf
+              ? `The receipt you just added looks like a duplicate of ${duplicateLabel(justFlagged[0].duplicateOf, justFlagged[0].currency)}.`
+              : `${justFlagged.length} of the receipts you just added look like receipts you already have.`}{" "}
+            Delete the copy or keep both below; until then it isn&apos;t matched or counted.
+          </p>
+        </div>
+      ) : null}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <ReturnsPanel />
@@ -146,7 +172,7 @@ export default function ReceiptsPage() {
         <>
           <ul className="grid gap-2 md:grid-cols-2">
             {items.map((r, i) => (
-              <ReceiptRow key={r.id} r={r} duplicate={dupes.has(r.id)} index={i} />
+              <ReceiptRow key={r.id} r={r} index={i} onChange={refresh} />
             ))}
           </ul>
           <div className="mt-4 flex flex-col items-center gap-2">
@@ -163,7 +189,7 @@ export default function ReceiptsPage() {
   );
 }
 
-function WaysIn({ address, onUploaded }: { address: string; onUploaded: () => void }) {
+function WaysIn({ address, onUploaded }: { address: string; onUploaded: (docs: Document[]) => void }) {
   return (
     <div className="grid gap-3 lg:grid-cols-[1.2fr_1fr]">
       <ReceiptDropZone onUploaded={onUploaded} />
@@ -187,11 +213,11 @@ function WaysIn({ address, onUploaded }: { address: string; onUploaded: () => vo
   );
 }
 
-function ReceiptRow({ r, duplicate, index }: { r: Receipt; duplicate: boolean; index: number }) {
+function ReceiptRow({ r, index, onChange }: { r: Receipt; index: number; onChange: () => void }) {
   const src = SOURCE_META[r.source] ?? SOURCE_META.upload;
   const Icon = src.icon;
   return (
-    <li className="spa-in" style={delay(Math.min(index, 10) * 0.03)}>
+    <li className="spa-in flex flex-col gap-2" style={delay(Math.min(index, 10) * 0.03)}>
       <Link href={`/receipts/detail?id=${r.id}`} className="spa-tile flex h-full gap-3 rounded-2xl p-4">
         <span className="relative inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-400/10 text-amber-300" title={src.label}>
           <ReceiptText className="size-5" aria-hidden />
@@ -217,14 +243,15 @@ function ReceiptRow({ r, duplicate, index }: { r: Receipt; duplicate: boolean; i
                 <Link2 className="size-3" aria-hidden /> linked to a charge
               </span>
             ) : null}
-            {duplicate ? (
-              <Badge variant="warn" title="Same shop, total and date as another receipt. Delete one if it was uploaded twice.">
-                <Copy className="size-3" /> Possible duplicate
+            {r.duplicateOf ? (
+              <Badge variant="warn" title="Same date and total as an older receipt. Not matched or counted until you delete it or keep both.">
+                <Copy className="size-3" /> Likely duplicate
               </Badge>
             ) : null}
           </div>
         </div>
       </Link>
+      {r.duplicateOf ? <DuplicateBanner r={r} onDeleted={onChange} onKept={onChange} /> : null}
     </li>
   );
 }

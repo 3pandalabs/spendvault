@@ -173,7 +173,9 @@ export async function documentRoutes(fastify: FastifyInstance) {
         }
         if (!items.some((d) => d.id === r.doc.id)) items.push(r.doc);
       }
-      return reply.code(201).send({ items: items.map(documentView) });
+      // duplicate: this exact file (same sha256) was already stored; the existing document is returned.
+      const fresh = new Set(results.filter((r) => r.created).map((r) => r.doc.id));
+      return reply.code(201).send({ items: items.map((d) => ({ ...documentView(d), duplicate: !fresh.has(d.id) })) });
     },
   );
 

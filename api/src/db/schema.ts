@@ -13,6 +13,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 // Source of truth for the DB shape is drizzle/*.sql (hand-written,
@@ -345,12 +346,18 @@ export const receipts = pgTable(
     // 0003: return window override in days (null = typical for the merchant, 0 = final sale) + warranty end.
     returnDays: integer("return_days"),
     warrantyUntil: date("warranty_until"),
+    // 0018: likely the same purchase as this OLDER receipt (lib/receipts/duplicates.ts); never auto-matched,
+    // left out of receipt-based totals. duplicate_kept = the user chose "keep both" (never re-flagged).
+    duplicateOf: uuid("duplicate_of").references((): AnyPgColumn => receipts.id, { onDelete: "set null" }),
+    duplicateKept: boolean("duplicate_kept").notNull().default(false),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("receipts_document").on(t.documentId),
     index("receipts_user_created").on(t.userId, t.createdAt),
+    index("receipts_user_purchased").on(t.userId, t.purchasedOn),
+    index("receipts_duplicate_of").on(t.duplicateOf).where(sql`${t.duplicateOf} IS NOT NULL`),
     uniqueIndex("receipts_transaction").on(t.transactionId).where(sql`${t.transactionId} IS NOT NULL`),
   ],
 );

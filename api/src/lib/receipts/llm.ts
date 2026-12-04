@@ -37,7 +37,11 @@ const RECEIPT_TOOL = {
     type: "object" as const,
     properties: {
       isReceipt: { type: "boolean", description: "false if this is NOT a purchase receipt/invoice (e.g. a bank statement, a bank alert, an ad)" },
-      merchant: { type: ["string", "null"], description: "Shop / brand name as a customer would call it, e.g. 'DMart', 'Swiggy'" },
+      merchant: {
+        type: ["string", "null"],
+        description:
+          "The business name exactly as printed at the top of the receipt (header/logo line), or the platform on an order confirmation, e.g. 'DMart', 'Swiggy'. Don't add a city, address, mall or brand that isn't printed as the name; null if no name is printed.",
+      },
       date: { type: ["string", "null"], description: "Purchase date, YYYY-MM-DD" },
       currency: { type: "string", description: "ISO 4217 code, e.g. INR or USD" },
       subtotal: { type: ["number", "null"] },
@@ -67,6 +71,7 @@ Rules:
 - Record each purchased line item once with its line total. Discounts/coupons are separate lines with a negative lineTotal.
 - Do NOT record tax, subtotal, total, round-off, tip, delivery or packing fees as items unless they are charged as a separate line the customer paid for (delivery/packing fees ARE items).
 - total is the final amount paid. If a field is not printed, use null. Never guess numbers you cannot read.
+- merchant is the business name printed at the top of the receipt, copied as printed (fix only obvious OCR noise). Never guess or combine it with other names on the receipt.
 - If the document is not a purchase receipt (bank statement, transaction alert, advertisement), set isReceipt false and leave the rest empty.`;
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
