@@ -59,6 +59,10 @@ export async function saveExtraction(tx: DbOrTx, r: ReceiptRow, ex: ReceiptExtra
         unitPrice: it.unitPrice === null ? null : toDbAmount(it.unitPrice),
         lineTotal: toDbAmount(it.lineTotal),
         category: it.category ?? fallback,
+        // 0019: item key for price comparison (null when the model didn't give one).
+        canonicalName: it.canonicalName?.slice(0, 120) ?? null,
+        sizeValue: it.sizeValue === undefined || it.sizeUnit === undefined ? null : String(it.sizeValue),
+        sizeUnit: it.sizeValue === undefined || it.sizeUnit === undefined ? null : it.sizeUnit,
       })),
     );
   }

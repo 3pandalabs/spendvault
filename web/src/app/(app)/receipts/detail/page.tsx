@@ -10,6 +10,7 @@ import { DuplicateBanner, ItemStrip, ReceiptBadges, ReceiptImage, ReceiptItemsTa
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { RefundBox } from "@/components/tools";
+import { CheaperCard } from "@/components/receipt-compare";
 import { Input } from "@/components/ui/input";
 import {
   confirmReceipt,
@@ -120,6 +121,10 @@ function ReceiptView({ r, onChange, reload }: { r: ReceiptDetail; onChange: (r: 
             ) : null}
           </section>
           </div>
+
+          {r.items.length && !r.duplicateOf && (r.status === "extracted" || r.status === "manual") ? (
+            <CheaperCard receiptId={r.id} refreshKey={`${r.merchant}|${r.purchasedOn}|${r.currency}|${r.items.length}`} />
+          ) : null}
 
           <Panel>
             <PanelTitle>{needsTotal ? "Enter the total" : "Details"}</PanelTitle>

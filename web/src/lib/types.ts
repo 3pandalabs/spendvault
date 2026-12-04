@@ -655,6 +655,34 @@ export type PriceTrack = {
   headline: string;
 };
 
+/** GET /receipts/:id/compare (api/ROUTES.md): the user's own receipts only, last 90 days. */
+export type ReceiptCompare = {
+  receiptId: string;
+  currency: string;
+  store: string | null;
+  windowDays: number;
+  windowFrom: string;
+  status: "ok" | "no_history" | "duplicate" | "no_items";
+  itemsTotal: number;
+  comparedItems: number;
+  items: Array<{
+    itemId: string;
+    name: string;
+    paid: number;
+    measureUnit: string | null;
+    cheaper: { store: string; date: string; receiptId: string; price: number; unitPricePaid: number; unitPriceThere: number; saving: number };
+  }>;
+  basket: { store: string; itemsCompared: number; itemsTotal: number; paidHere: number; priceThere: number; saving: number; oldestDate: string; newestDate: string } | null;
+  split: {
+    saving: number;
+    groups: Array<{ store: string; items: Array<{ itemId: string; name: string }> }>;
+    restStore: string | null;
+    oldestDate: string;
+    newestDate: string;
+  } | null;
+  note: string;
+};
+
 export type ReturnsOverview = {
   returnWindows: Array<{ receiptId: string; merchant: string | null; purchasedOn: string | null; total: number | null; currency: string; window: ReturnWindow }>;
   warranties: Array<{ receiptId: string; merchant: string | null; purchasedOn: string | null; total: number | null; currency: string; warrantyUntil: string }>;
