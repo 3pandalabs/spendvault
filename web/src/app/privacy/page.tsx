@@ -357,8 +357,8 @@ export default function PrivacyPage() {
             (about 1 km) of the place you chose, with no information about you, and returns public weather observations.
           </li>
           <li>
-            <strong>Google LLC</strong> (USA, Gmail): sends our emails (alerts, reminders, summaries and password resets).{" "}
-            <strong>Resend, Inc.</strong> (USA) delivers them instead if our main email service is unavailable.
+            <strong>Resend, Inc.</strong> (USA): sends our emails (alerts, reminders, summaries and password resets).{" "}
+            <strong>Amazon Web Services, Inc.</strong> (USA, Amazon SES) delivers them instead if Resend is unavailable or busy.
           </li>
         </UL>
         <p>
@@ -397,8 +397,8 @@ export default function PrivacyPage() {
             time.
           </li>
           <li>
-            <strong>Everything:</strong> deleted within 30 days of you deleting your account, except encrypted backups, which roll off within
-            a further 30 days.
+            <strong>Everything:</strong> deleted as soon as you delete your account (linked bank connections are cancelled with the provider
+            first), except encrypted backups, which roll off within 30 days.
           </li>
           <li>Server logs are kept for up to 30 days.</li>
         </UL>
@@ -434,9 +434,10 @@ export default function PrivacyPage() {
         </UL>
         <H3>Banks and the GLBA</H3>
         <p>
-          SpendVault is not a bank, and we have no access to your bank or card accounts. The federal Gramm-Leach-Bliley Act (GLBA) covers how
-          your bank or card issuer handles your data. We get financial data only from what you forward or upload to us: statement emails,
-          alerts, files and receipts.
+          SpendVault is not a bank, and we can&apos;t move money or make payments from your bank or card accounts. The federal
+          Gramm-Leach-Bliley Act (GLBA) covers how your bank or card issuer handles your data. We get financial data from what you forward or
+          upload to us (statement emails, alerts, files and receipts) and, only if you link an account, read-only transactions and balances
+          from Stripe or Teller (see <A href="#bank-connections">Bank connections</A>).
         </p>
         <H3>How to use these rights</H3>
         <UL>
