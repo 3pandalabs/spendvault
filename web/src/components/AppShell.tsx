@@ -22,7 +22,7 @@ import {
 import Link from "@/components/Link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, getMe, logout, updateMe } from "@/lib/api";
+import { ApiError, getMe, getTokens, logout, updateMe } from "@/lib/api";
 import { setDisplayCurrency } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { SessionProvider, useSignedIn } from "@/lib/session";
@@ -76,7 +76,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [addOpen, setAddOpen] = useState(false);
 
   useEffect(() => {
-    if (!signedIn) router.replace(loginUrl());
+    // `signedIn` is false during hydration (server snapshot), so a fresh load of a
+    // signed-in page (e.g. the Android app's start URL /dashboard?source=twa)
+    // would bounce to /login even with tokens stored. Check storage itself.
+    const { access, refresh } = getTokens();
+    if (!signedIn && access === null && refresh === null) router.replace(loginUrl());
   }, [signedIn, router]);
 
   useEffect(() => {
