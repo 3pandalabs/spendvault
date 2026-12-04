@@ -519,6 +519,18 @@ function Prompts({ d, missing }: { d: Dashboard; missing: Transaction[] }) {
       cta: "Add totals",
     });
   }
+  if (r && (r.duplicates ?? 0) > 0) {
+    const n = r.duplicates ?? 0;
+    list.push({
+      key: "duplicates",
+      icon: <ReceiptText className="size-4" />,
+      tone: "bg-amber-400/10 text-amber-300",
+      title: `${fmtCount(n)} receipt${n === 1 ? " looks" : "s look"} like a duplicate`,
+      body: "Same date and total as a receipt you already have. Delete the copy or keep both.",
+      href: "/receipts",
+      cta: "Review",
+    });
+  }
   if (r && r.unmatched - r.pendingExtraction > 0) {
     const n = r.unmatched - r.pendingExtraction;
     list.push({

@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { CategoryChip } from "@/components/bits";
 import { EmptyState, ErrorText, Field, LoadError, Loading, PageHeader, Panel, PanelTitle, Spinner } from "@/components/common";
-import { ItemStrip, ReceiptBadges, ReceiptImage, ReceiptItemsTable, ReceiptSummaryLine } from "@/components/receipts";
+import { DuplicateBanner, ItemStrip, ReceiptBadges, ReceiptImage, ReceiptItemsTable, ReceiptSummaryLine } from "@/components/receipts";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { RefundBox } from "@/components/tools";
@@ -74,6 +74,11 @@ function ReceiptView({ r, onChange, reload }: { r: ReceiptDetail; onChange: (r: 
         subtitle={[r.purchasedOn ? fmtDate(r.purchasedOn) : null, r.total != null ? moneyExact(r.total, r.currency) : null].filter(Boolean).join(" · ") || undefined}
         actions={<ReceiptBadges r={r} />}
       />
+      {r.duplicateOf ? (
+        <div className="mb-4">
+          <DuplicateBanner r={r} onDeleted={() => router.replace("/receipts")} onKept={onChange} />
+        </div>
+      ) : null}
       {r.error ? <p className="mb-4 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200">{r.error}</p> : null}
       {r.status === "pending_extraction" && !me.llmEnabled ? (
         <p className="mb-4 rounded-lg border border-white/10 bg-white/[0.03] p-3 text-sm text-fg-muted">
@@ -202,6 +207,10 @@ function MatchPanel({ r, onChange }: { r: ReceiptDetail; onChange: (r: ReceiptDe
         <ErrorText>{act.error}</ErrorText>
       </div>
     );
+  }
+
+  if (r.duplicateOf) {
+    return <p className="text-sm text-fg-muted">Not matched while it looks like a duplicate. Delete it or keep both (above) first.</p>;
   }
 
   return (

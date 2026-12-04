@@ -15,7 +15,10 @@ import { registerRateLimit } from "../plugins/rateLimit.js";
 import { toDbAmount } from "../lib/money.js";
 import {
   candidatesFor,
+  duplicatesOf,
   matchReceipt,
+  recheckDuplicates,
+  refreshDuplicates,
   receiptDocColumns,
   receiptItemCount,
   receiptItemView,
@@ -161,7 +164,7 @@ export async function receiptRoutes(fastify: FastifyInstance) {
         .select({ i: receiptItems, merchant: receipts.merchant, purchasedOn: receipts.purchasedOn, currency: receipts.currency })
         .from(receiptItems)
         .innerJoin(receipts, eq(receipts.id, receiptItems.receiptId))
-        .where(and(eq(receiptItems.userId, userId), eq(receipts.userId, userId), isNotNull(receipts.purchasedOn), sql`${receipts.purchasedOn} > current_date - 730`))
+        .where(and(eq(receiptItems.userId, userId), eq(receipts.userId, userId), isNull(receipts.duplicateOf), isNotNull(receipts.purchasedOn), sql`${receipts.purchasedOn} > current_date - 730`))
         .limit(10_000);
       const q = req.query.q?.toLowerCase();
       const tracks = priceTracks(
@@ -190,7 +193,7 @@ export async function receiptRoutes(fastify: FastifyInstance) {
       db
         .select({ r: receipts })
         .from(receipts)
-        .where(and(eq(receipts.userId, userId), sql`(${receipts.purchasedOn} > current_date - 400 OR ${receipts.warrantyUntil} >= current_date - 1)`))
+        .where(and(eq(receipts.userId, userId), isNull(receipts.duplicateOf), sql`(${receipts.purchasedOn} > current_date - 400 OR ${receipts.warrantyUntil} >= current_date - 1)`))
         .orderBy(desc(receipts.purchasedOn))
         .limit(500),
       syncRefundWatches(userId),
@@ -310,7 +313,10 @@ export async function receiptRoutes(fastify: FastifyInstance) {
             .where(and(eq(documents.id, own.r.documentId), eq(documents.userId, userId)));
         }
       });
-      if (!own.r.transactionId) await matchReceipt(userId, own.r.id);
+      // 0018: the fields duplicates are judged on changed → flag/clear before matching.
+      const dupFields = b.total !== undefined || b.purchasedOn !== undefined || b.tax !== undefined || b.currency !== undefined;
+      const duplicateOf = dupFields ? await refreshDuplicates(userId, own.r.id) : own.r.duplicateOf;
+      if (!own.r.transactionId && !duplicateOf) await matchReceipt(userId, own.r.id);
       return receiptDetail(userId, own.r.id);
     },
   );
@@ -359,6 +365,7 @@ export async function receiptRoutes(fastify: FastifyInstance) {
         .where(and(eq(transactions.id, req.body.transactionId), eq(transactions.userId, userId)))
         .limit(1);
       if (!t) return reply.code(404).send(notFound);
+      if (own.r.duplicateOf) return reply.code(409).send({ error: "duplicate_unresolved", code: "CONFLICT" });
       const [other] = await db
         .select({ id: receipts.id })
         .from(receipts)
@@ -432,9 +439,27 @@ export async function receiptRoutes(fastify: FastifyInstance) {
     const userId = req.userId!;
     const own = await ownReceipt(userId, req.params.id);
     if (!own) return reply.code(404).send(notFound);
+    // Receipts flagged as duplicates of this one lose their original (FK → NULL): re-check them after.
+    const dependents = await duplicatesOf(userId, own.r.id);
     // The document row holds the encrypted image; deleting it cascades to the receipt and items.
     await db.delete(documents).where(and(eq(documents.id, own.r.documentId), eq(documents.userId, userId)));
+    await recheckDuplicates(userId, dependents);
     return reply.code(204).send();
+  });
+
+  // 0018 "Keep both": not a duplicate after all. Never flagged again; matched like any receipt.
+  app.post("/receipts/:id/keep", { preHandler: requireAuth, schema: { params: idParam } }, async (req, reply) => {
+    const userId = req.userId!;
+    const own = await ownReceipt(userId, req.params.id);
+    if (!own) return reply.code(404).send(notFound);
+    if (own.r.duplicateOf || !own.r.duplicateKept) {
+      await db
+        .update(receipts)
+        .set({ duplicateOf: null, duplicateKept: true, updatedAt: new Date() })
+        .where(and(eq(receipts.id, own.r.id), eq(receipts.userId, userId)));
+      if (!own.r.transactionId) await matchReceipt(userId, own.r.id);
+    }
+    return receiptDetail(userId, own.r.id);
   });
 
   // ---------------------------------------------------------------- transaction detail

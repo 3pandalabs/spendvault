@@ -1,11 +1,22 @@
 "use client";
 
-import { Camera, FileUp, ImageOff, Maximize2, X } from "lucide-react";
+import { Camera, Check, Copy, FileUp, ImageOff, Maximize2, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, fetchReceiptImage, uploadDocuments } from "@/lib/api";
+import Link from "@/components/Link";
+import { deleteReceipt, errorMessage, fetchReceiptImage, keepReceipt, uploadDocuments } from "@/lib/api";
 import { CATEGORY_KEYS, categoryColor, categoryLabel } from "@/lib/categories";
-import { moneyExact } from "@/lib/format";
-import { TAX_TAGS, type CategoryKey, type Document, type Receipt, type ReceiptItem, type ReceiptMatchStatus, type ReceiptStatus } from "@/lib/types";
+import { fmtDate, moneyExact } from "@/lib/format";
+import {
+  TAX_TAGS,
+  type CategoryKey,
+  type Document,
+  type Receipt,
+  type ReceiptDetail,
+  type ReceiptDuplicateOf,
+  type ReceiptItem,
+  type ReceiptMatchStatus,
+  type ReceiptStatus,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { checkFiles } from "./UploadZone";
 import { ErrorText, Spinner } from "./common";
@@ -304,16 +315,21 @@ async function shrinkImage(file: File): Promise<File> {
 export function useReceiptUpload(onUploaded: (docs: Document[]) => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   async function upload(list: FileList | File[] | null) {
     const picked = Array.from(list ?? []);
     if (!picked.length) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const files = await Promise.all(picked.map(shrinkImage));
       const err = checkFiles(files);
       if (err) return setError(err);
       const res = await uploadDocuments(files, { source: "upload", kind: "receipt" });
+      // The very same file again: the API hands back the receipt we already have.
+      const same = res.items.filter((d) => d.duplicate).length;
+      if (same) setNotice(same === res.items.length && same === 1 ? "You already uploaded this file, so we kept the one you have." : `${same} of these files were already uploaded, so we kept the ones you have.`);
       onUploaded(res.items);
     } catch (e) {
       setError(errorMessage(e));
@@ -321,7 +337,15 @@ export function useReceiptUpload(onUploaded: (docs: Document[]) => void) {
       setBusy(false);
     }
   }
-  return { busy, error, upload };
+  return { busy, error, notice, upload };
+}
+
+function UploadNotice({ children }: { children: string | null }) {
+  return children ? (
+    <p role="status" className="text-sm text-amber-200">
+      {children}
+    </p>
+  ) : null;
 }
 
 const RECEIPT_ACCEPT = "image/*,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.pdf";
@@ -346,7 +370,7 @@ export function useReceiptPickers(upload: (files: FileList | null) => void) {
 
 /** "Add receipt": opens the camera on phones, a file picker elsewhere. */
 export function AddReceiptButton({ onUploaded, compact }: { onUploaded: (docs: Document[]) => void; compact?: boolean }) {
-  const { busy, error, upload } = useReceiptUpload(onUploaded);
+  const { busy, error, notice, upload } = useReceiptUpload(onUploaded);
   const pick = useReceiptPickers(upload);
   return (
     <div className="flex flex-col items-end gap-1">
@@ -360,13 +384,14 @@ export function AddReceiptButton({ onUploaded, compact }: { onUploaded: (docs: D
       </div>
       {pick.inputs}
       <ErrorText>{error}</ErrorText>
+      <UploadNotice>{notice}</UploadNotice>
     </div>
   );
 }
 
 /** Drag-and-drop area for several receipts at once (desktop), tap-to-pick on phones. */
 export function ReceiptDropZone({ onUploaded }: { onUploaded: (docs: Document[]) => void }) {
-  const { busy, error, upload } = useReceiptUpload(onUploaded);
+  const { busy, error, notice, upload } = useReceiptUpload(onUploaded);
   const pick = useReceiptPickers(upload);
   const [drag, setDrag] = useState(false);
   return (
@@ -401,6 +426,7 @@ export function ReceiptDropZone({ onUploaded }: { onUploaded: (docs: Document[])
       {pick.inputs}
       <div className="mt-1">
         <ErrorText>{error}</ErrorText>
+        <UploadNotice>{notice}</UploadNotice>
       </div>
     </div>
   );
@@ -420,21 +446,73 @@ export function ItemStrip({ items, amount }: { items: ReceiptItem[]; amount: num
   );
 }
 
+/** "Cafe Curry (Dec 3, 2026, $21.30)": the older receipt a likely duplicate points at. */
+export function duplicateLabel(d: ReceiptDuplicateOf, currency: string): string {
+  const facts = [d.purchasedOn ? fmtDate(d.purchasedOn) : null, d.total != null ? moneyExact(d.total, currency) : null].filter(Boolean).join(", ");
+  return `${d.merchant || "another receipt"}${facts ? ` (${facts})` : ""}`;
+}
+
 /**
- * Receipts that look like the same purchase uploaded twice: same shop, total
- * and date (the check ReceiptCash ran server-side; here it's a hint only).
+ * 0018: the API flagged this receipt as likely the same purchase as an older one
+ * (same date and total; the shop name can be read differently from photo to photo).
+ * It isn't matched or counted until the user deletes it or keeps both.
  */
-export function duplicateReceiptIds(list: Receipt[]): Set<string> {
-  const seen = new Map<string, string>();
-  const out = new Set<string>();
-  for (const r of list) {
-    if (r.total == null || !r.purchasedOn || !r.merchant) continue;
-    const key = `${r.merchant.trim().toLowerCase()}|${r.total}|${r.purchasedOn}|${r.currency}`;
-    const first = seen.get(key);
-    if (first) {
-      out.add(first);
-      out.add(r.id);
-    } else seen.set(key, r.id);
+export function DuplicateBanner({
+  r,
+  onDeleted,
+  onKept,
+}: {
+  r: Pick<Receipt, "id" | "currency" | "duplicateOf">;
+  onDeleted: () => void;
+  onKept: (r: ReceiptDetail) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const d = r.duplicateOf;
+  if (!d) return null;
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
   }
-  return out;
+  return (
+    <div role="status" className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
+      <p className="flex items-start gap-2">
+        <Copy className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
+        <span>
+          Looks like a duplicate of{" "}
+          <Link href={`/receipts/detail?id=${d.id}`} className="font-medium text-amber-200 underline underline-offset-2">
+            {duplicateLabel(d, r.currency)}
+          </Link>
+          . Same date and total, so it&apos;s probably another photo of the same receipt. It isn&apos;t matched or counted until you choose.
+        </span>
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            if (!window.confirm("Delete this copy and its image? The other receipt stays.")) return;
+            void run(async () => {
+              await deleteReceipt(r.id);
+              onDeleted();
+            });
+          }}
+        >
+          {busy ? <Spinner /> : <Trash2 />} Delete this one
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(async () => onKept(await keepReceipt(r.id)))}>
+          <Check /> Keep both
+        </Button>
+        <ErrorText>{error}</ErrorText>
+      </div>
+    </div>
+  );
 }

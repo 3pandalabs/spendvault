@@ -476,7 +476,7 @@ export async function loadReturnAlertReceipts(userId: string, since: string): Pr
   const rows = await db
     .select({ r: receipts })
     .from(receipts)
-    .where(and(eq(receipts.userId, userId), sql`(${receipts.purchasedOn} >= ${since}::date OR ${receipts.warrantyUntil} >= ${since}::date)`))
+    .where(and(eq(receipts.userId, userId), isNull(receipts.duplicateOf), sql`(${receipts.purchasedOn} >= ${since}::date OR ${receipts.warrantyUntil} >= ${since}::date)`))
     .limit(1000);
   if (!rows.length) return [];
   const ids = rows.map((x) => x.r.id);
