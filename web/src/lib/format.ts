@@ -118,6 +118,28 @@ export function fmtBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// ---- 0017 budget month: a period with start day d runs from day d of month M to
+// day d − 1 of month M + 1 and is keyed "M" (api lib/insights/period.ts).
+
+const addDaysYmd = (ymd: string, n: number) => new Date(asDate(ymd).getTime() + n * 86_400_000).toISOString().slice(0, 10);
+
+/** First and last real day of the period keyed `ym` (startDay 1 = the calendar month). */
+export function periodRange(ym: string, startDay = 1): { from: string; to: string } {
+  const m = monthRange(ym);
+  const shift = Math.max(0, Math.min(27, startDay - 1));
+  return shift ? { from: addDaysYmd(m.from, shift), to: addDaysYmd(m.to, shift) } : m;
+}
+
+/** The period key a real date falls in. */
+export const periodKeyOfDate = (ymd: string, startDay = 1) => addDaysYmd(ymd, -Math.max(0, Math.min(27, startDay - 1))).slice(0, 7);
+
+/** "November 2026" for calendar periods, else "Nov 25 – Dec 24, 2026" / "25 Nov – 24 Dec 2026". */
+export function fmtPeriod(ym: string, startDay = 1): string {
+  if (startDay <= 1) return fmtMonth(ym);
+  const r = periodRange(ym, startDay);
+  return `${r.from.slice(0, 4) === r.to.slice(0, 4) ? fmtDay(r.from) : fmtDate(r.from)} – ${fmtDate(r.to)}`;
+}
+
 /** First and last day ("YYYY-MM-DD") of a "YYYY-MM" month. */
 export function monthRange(ym: string): { from: string; to: string } {
   const [y, m] = ym.split("-").map(Number);

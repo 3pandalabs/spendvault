@@ -14,7 +14,13 @@ import { useAction, useAsync } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import { BusinessSettings } from "@/components/business";
 import { LinkedAccountsPanel } from "@/components/linked-accounts";
-import { TAX_TAGS, type CategoryKey, type Currency, type MePatch } from "@/lib/types";
+import { TAX_TAGS, type CategoryKey, type Currency, type MePatch, type MonthStart } from "@/lib/types";
+import { fmtDate } from "@/lib/format";
+
+/** 0017 budget month select value: "calendar" | "payday" | "day:<n>". */
+const monthStartValue = (m: MonthStart | undefined) => (!m || m.kind === "calendar" ? "calendar" : m.kind === "payday" ? "payday" : m.day <= 1 ? "calendar" : `day:${m.day}`);
+const parseMonthStart = (v: string): MonthStart => (v === "payday" ? { kind: "payday" } : v.startsWith("day:") ? { kind: "day", day: Number(v.slice(4)) } : { kind: "calendar" });
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
 
 function browserZone(): string | null {
   try {
@@ -81,6 +87,35 @@ export default function SettingsPage() {
               <option value="INR">Indian rupee (₹)</option>
             </select>
           </Field>
+          <Field
+            label="Budget month starts"
+            htmlFor="month-start"
+            className="mt-4"
+            hint="Overview, budgets and the monthly summary use this month. Payday = the day your latest paycheck landed."
+          >
+            <select
+              id="month-start"
+              className={`${selectClass} sm:w-60`}
+              value={monthStartValue(me.monthStart)}
+              disabled={saving === "month-start"}
+              onChange={(e) => patch("month-start", { monthStart: parseMonthStart(e.target.value) })}
+            >
+              <option value="calendar">On the 1st (calendar month)</option>
+              <option value="payday">On payday</option>
+              {Array.from({ length: 27 }, (_, i) => i + 2).map((d) => (
+                <option key={d} value={`day:${d}`}>
+                  On the {ordinal(d)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {me.period?.basis === "payday" && me.period.paydayOn ? (
+            <p className="mt-1 text-xs text-fg-muted">
+              Your latest paycheck landed on {fmtDate(me.period.paydayOn)}, so your month starts on the {ordinal(me.period.startDay)}.
+            </p>
+          ) : me.period?.basis === "payday_not_found" ? (
+            <p className="mt-1 text-xs text-fg-muted">No payday found yet, so you see calendar months for now.</p>
+          ) : null}
           <p className="mt-4 text-sm text-fg-muted">
             Dates use your time zone: <span className="text-fg">{me.timezone ?? browserZone() ?? (me.baseCurrency === "INR" ? "Asia/Kolkata" : "America/New_York")}</span>
             <span className="block text-xs">Set from this browser. It decides &quot;today&quot; for due dates, return windows and summary emails.</span>
@@ -111,7 +146,7 @@ export default function SettingsPage() {
             <Toggle
               id="digest-monthly"
               label="Monthly summary email"
-              description="On the 1st: last month vs the month before, top categories, new subscriptions and upcoming card payments."
+              description="When your budget month ends: that month vs the one before, top categories, fixed vs variable spending, new subscriptions and upcoming card payments."
               checked={me.digestMonthly ?? true}
               disabled={saving === "monthly"}
               onChange={(v) => patch("monthly", { digestMonthly: v })}

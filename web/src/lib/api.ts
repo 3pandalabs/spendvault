@@ -9,6 +9,8 @@ import { APP_PAYMENTS_ERROR, APP_PAYMENTS_MESSAGE, isInAndroidApp, isPaymentRequ
 import type {
   Account,
   Alert,
+  BudgetTargets,
+  FixedVariable,
   BillingPlans,
   BankConnectConfig,
   BankConnection,
@@ -430,6 +432,10 @@ export const dealHref = (goPath: string) => `${API_URL}${goPath}`;
 // ---- budgets / net worth ----
 
 export const getBudgets = (month?: string) => call<Budgets>(`/budgets${qs({ month })}`);
+/** 0017: median-of-3-months targets; nothing is saved. */
+export const getBudgetTargets = () => call<BudgetTargets>("/budgets/suggestions");
+/** 0017: fixed (recurring + card fees) vs variable spend for a period. */
+export const getFixedVariable = (month?: string) => call<FixedVariable>(`/reports/fixed-variable${qs({ month })}`);
 export const setBudget = (category: string, amount: number) => call<Budgets>(`/budgets/${enc(category)}`, { method: "PUT", body: { amount } });
 export const deleteBudget = (category: string) => call<void>(`/budgets/${enc(category)}`, { method: "DELETE" });
 export const setBudgetRollover = (category: string, r: { unspent: boolean; overspend: boolean }) =>

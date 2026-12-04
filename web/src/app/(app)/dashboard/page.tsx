@@ -14,9 +14,9 @@ import { BusinessSplitCard } from "@/components/business";
 import { CardsPanel, DueBanner } from "@/components/cards";
 import { BetterDealsCard } from "@/components/deals";
 import { Button } from "@/components/ui/button";
-import { getDashboard, listTransactions } from "@/lib/api";
+import { getDashboard, getFixedVariable, listTransactions } from "@/lib/api";
 import { ACCOUNT_COLORS, categoryColor, categoryLabel } from "@/lib/categories";
-import { fmtCount, fmtDay, fmtMonth, fmtMonthShort, fmtTimestamp, money, moneyExact, monthRange } from "@/lib/format";
+import { fmtCount, fmtDay, fmtMonthShort, fmtPeriod, fmtTimestamp, money, moneyExact, periodKeyOfDate, periodRange } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import type { Alert, Dashboard, Transaction } from "@/lib/types";
@@ -45,7 +45,7 @@ export default function DashboardPage() {
       <PageHeader
         eyebrow="Overview"
         title={first ? `Hi ${first}` : "Overview"}
-        subtitle={d ? `${fmtMonth(d.month)} across every card and account` : "Your spending across every card and account"}
+        subtitle={d ? `${fmtPeriod(d.month, d.period?.startDay)} across every card and account` : "Your spending across every card and account"}
         actions={
           <div className="flex flex-wrap gap-2">
             {inHousehold ? (
@@ -65,7 +65,7 @@ export default function DashboardPage() {
               <select aria-label="Month" className={`${selectClass} w-48`} value={d.month} onChange={(e) => setMonth(e.target.value)}>
                 {(d.availableMonths.includes(d.month) ? d.availableMonths : [d.month, ...d.availableMonths]).map((m) => (
                   <option key={m} value={m}>
-                    {fmtMonth(m)}
+                    {fmtPeriod(m, d.period?.startDay)}
                   </option>
                 ))}
               </select>
@@ -162,7 +162,8 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
   const { me } = useSession();
   const cur = d.currency;
   const t = d.totals;
-  const range = monthRange(d.month);
+  const sd = d.period?.startDay ?? 1;
+  const range = periodRange(d.month, sd);
   const txns = useAsync(() => listTransactions({ from: range.from, to: range.to, limit: 200 }), `dash-txns:${d.month}`);
   const dailyAvg = d.daily.length ? t.spend / d.daily.length : 0;
   const nonZeroDays = d.daily.filter((x) => x.amount > 0).map((x) => x.amount);
@@ -171,8 +172,8 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
   const itemized = d.receipts?.itemized;
   const coverage = itemized && t.spend > 0 ? Math.min(1, itemized.amount / t.spend) : 0;
 
-  // Pending bank charges (current month only; the API sends them for this month whatever month is shown).
-  const [thisMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  // Pending bank charges (current period only; the API sends them for this period whatever period is shown).
+  const [thisMonth] = useState(() => periodKeyOfDate(new Date().toISOString().slice(0, 10), sd));
   const pending = d.month === thisMonth ? d.pending : null;
 
   const monthTxns = txns.data?.items ?? [];
@@ -188,7 +189,7 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
       <section className="spa-tile spa-glow spa-in overflow-hidden rounded-2xl p-5 sm:p-6">
         <div className="grid gap-6 md:grid-cols-[1.3fr_1fr] md:items-end">
           <div className="min-w-0">
-            <Eyebrow>Spent in {fmtMonth(d.month)}</Eyebrow>
+            <Eyebrow>Spent in {fmtPeriod(d.month, sd)}</Eyebrow>
             <p className="spa-display mt-2 text-4xl font-extrabold tabular sm:text-5xl">{money(t.spend, cur)}</p>
             <p className="mt-1 text-sm text-fg-muted">
               {fmtCount(t.txnCount)} transactions
@@ -202,6 +203,11 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
             {pending && pending.count > 0 ? (
               <p className="mt-1 text-sm text-fg-muted">
                 Pending: <span className="tabular">{money(pending.amount, cur)}</span> ({fmtCount(pending.count)} charge{pending.count === 1 ? "" : "s"}, not counted until they post)
+              </p>
+            ) : null}
+            {d.period?.basis === "payday_not_found" ? (
+              <p className="mt-1 text-xs text-fg-muted">
+                No payday found yet, so you see calendar months. <Link href="/settings" className="underline">Budget month settings</Link>
               </p>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
@@ -239,6 +245,7 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
       ) : (
         <>
           <PlanningRow d={d} />
+          <FixedVariableCard month={d.month} />
           {me.businessMode ? <BusinessSplitCard month={d.month} currency={cur} /> : null}
           <div className="grid gap-4 lg:grid-cols-2">
             <AskPanel />
@@ -298,9 +305,9 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
 
       {/* Daily */}
       <Panel>
-        <PanelTitle aside={<span className="text-xs text-fg-muted">Red bars are unusually big days</span>}>Daily spend · {fmtMonth(d.month)}</PanelTitle>
+        <PanelTitle aside={<span className="text-xs text-fg-muted">Red bars are unusually big days</span>}>Daily spend · {fmtPeriod(d.month, sd)}</PanelTitle>
         <BarChart
-          caption={`Daily spend in ${fmtMonth(d.month)}`}
+          caption={`Daily spend in ${fmtPeriod(d.month, sd)}`}
           currency={cur}
           tickEvery={5}
           data={d.daily.map((x) => ({ key: x.date, label: fmtDay(x.date), tick: String(Number(x.date.slice(8))), value: x.amount }))}
@@ -320,7 +327,7 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
             <BarChart
               caption="Monthly spend, last 12 months"
               currency={cur}
-              data={d.trend.map((x) => ({ key: x.month, label: fmtMonth(x.month), tick: fmtMonthShort(x.month).slice(0, 3), value: x.spend }))}
+              data={d.trend.map((x) => ({ key: x.month, label: fmtPeriod(x.month, sd), tick: fmtMonthShort(x.month).slice(0, 3), value: x.spend }))}
               tickEvery={d.trend.length > 8 ? 2 : 1}
               selected={d.month}
               color="#a78bfa"
@@ -380,7 +387,7 @@ function DashboardBody({ d, reload }: { d: Dashboard; reload: () => void }) {
 
 function PlanningRow({ d }: { d: Dashboard }) {
   const { me } = useSession();
-  const [thisMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [thisMonth] = useState(() => periodKeyOfDate(new Date().toISOString().slice(0, 10), d.period?.startDay ?? 1));
   const cur = d.currency;
   const s = d.safeToSpend;
   const b = d.budgets;
@@ -698,6 +705,40 @@ function AlertsPanel({ alerts }: { alerts: Alert[] }) {
           ))}
         </ul>
       )}
+    </Panel>
+  );
+}
+
+/** 0017: fixed (recurring bills + card fees) vs variable spend for the period shown. An estimate. */
+function FixedVariableCard({ month }: { month: string }) {
+  const fv = useAsync(() => getFixedVariable(month), `fixed-variable:${month}`);
+  const r = fv.data;
+  if (!r || (r.fixed.total === 0 && r.variable.total === 0)) return null;
+  const cur = r.currency;
+  const total = r.fixed.total + r.variable.total;
+  const fixedShare = total > 0 ? r.fixed.total / total : 0;
+  return (
+    <Panel className="spa-in">
+      <PanelTitle aside={<InfoTip label="How this is worked out">Fixed = charges that repeat on a schedule (subscriptions, bills, rent, loan payments) plus card fees. Variable = everything else. An estimate: a new bill counts as variable until it repeats.</InfoTip>}>
+        Fixed vs variable · {fmtPeriod(r.month, r.period.startDay)}
+      </PanelTitle>
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+        <span>
+          Fixed <span className="font-semibold tabular">{money(r.fixed.total, cur)}</span>
+        </span>
+        <span>
+          Variable <span className="font-semibold tabular">{money(r.variable.total, cur)}</span>
+        </span>
+      </div>
+      <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden>
+        <div className="h-full bg-sky-400" style={{ width: `${fixedShare * 100}%` }} />
+        <div className="h-full bg-amber-300" style={{ width: `${(1 - fixedShare) * 100}%` }} />
+      </div>
+      {r.fixed.items.length ? (
+        <p className="mt-2 text-xs text-fg-muted">
+          Biggest fixed: {r.fixed.items.slice(0, 3).map((i) => `${i.merchant} ${money(i.amount, cur)}`).join(" · ")}
+        </p>
+      ) : null}
     </Panel>
   );
 }

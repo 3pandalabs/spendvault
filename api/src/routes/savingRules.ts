@@ -85,10 +85,10 @@ function normalize(r: RuleShape, lim: RuleLimits): RuleShape {
     match: USES_MATCH.has(k) ? r.match || null : null,
     category: USES_CATEGORY.has(k) ? r.category || null : null,
     minAmount: USES_MIN.has(k) ? (r.minAmount ?? (k === "payday" ? lim.paydayDefaultMin : null)) : null,
-    amount: k === "round_up" || k === "spend_less" ? 0 : k === "challenge_52" ? (r.amount ?? 1) : r.amount,
+    amount: k === "round_up" || k === "spend_less" ? 0 : k === "challenge_52" ? (r.amount ?? 1) : k === "challenge_365" ? (r.amount ?? lim.challenge365DefaultStep) : r.amount,
     cadence: k === "schedule" || k === "spend_less" ? r.cadence : null,
     roundTo: k === "round_up" ? r.roundTo : null,
-    reverse: k === "challenge_52" ? r.reverse : false,
+    reverse: k === "challenge_52" || k === "challenge_365" ? r.reverse : false,
     baseline: k === "spend_less" ? r.baseline : null,
     maxPerDay: k === "habit" ? (r.maxPerDay ?? HABIT_DEFAULT_PER_DAY) : null,
     condition: k === "weather" ? r.condition : null,
@@ -128,6 +128,9 @@ function checkRule(r: RuleShape, lim: RuleLimits, keptRoundTo: number | null = n
       return;
     case "challenge_52":
       if (!inRange(r.amount, 0, lim.challengeStepMax, false)) throw invalid("invalid_amount");
+      return;
+    case "challenge_365":
+      if (!inRange(r.amount, 0, lim.challenge365StepMax, false)) throw invalid("invalid_amount");
       return;
     case "spend_less":
       if (!r.match && !r.category) throw invalid("match_or_category_required");

@@ -5,7 +5,8 @@
 // period: users.last_weekly_digest / last_monthly_digest hold the period key.
 
 import type { Mail } from "../mailer.js";
-import { categoryLabel, dayLabel, formatMoney, monthLabel, monthOf, round2, spendEntries, sumBy, usable, addDays, addMonths, monthEnd, monthStart, type Txn } from "./util.js";
+import { categoryLabel, dayLabel, formatMoney, round2, spendEntries, sumBy, usable, addDays, addMonths, type Txn } from "./util.js";
+import { periodBounds, periodKeyOf, periodLabel, periodTag } from "./period.js";
 
 export type DigestKind = "weekly" | "monthly";
 
@@ -17,17 +18,28 @@ const weekday = (d: string) => {
   return w === 0 ? 7 : w;
 };
 
-/** The last complete period before `today`. Key: week start date / YYYY-MM. */
-export function lastCompletePeriod(kind: DigestKind, today: string): Period {
+/**
+ * The last complete period before `today`. Key: week start date / YYYY-MM.
+ * Monthly follows the budget month (0017, period.ts): with a start day > 1 the
+ * period is day d .. day d − 1 and the key is `YYYY-MM@<digestKeyTag>` (so
+ * switching the setting never collides with a calendar key already claimed).
+ */
+export function lastCompletePeriod(kind: DigestKind, today: string, startDay = 1): Period {
+  return lastCompletePeriodTagged(kind, today, startDay, startDay > 1 ? `d${startDay}` : null);
+}
+
+export function lastCompletePeriodTagged(kind: DigestKind, today: string, startDay: number, tag: string | null): Period {
   if (kind === "weekly") {
     const thisMonday = addDays(today, 1 - weekday(today));
     const from = addDays(thisMonday, -7);
     const to = addDays(thisMonday, -1);
     return { kind, key: from, from, to, prevFrom: addDays(from, -7), prevTo: addDays(from, -1), label: `the week of ${dayLabel(from, false)}` };
   }
-  const m = addMonths(monthOf(today), -1);
+  const m = addMonths(periodKeyOf(today, startDay), -1);
   const p = addMonths(m, -1);
-  return { kind, key: m, from: monthStart(m), to: monthEnd(m), prevFrom: monthStart(p), prevTo: monthEnd(p), label: monthLabel(m) };
+  const cur = periodBounds(m, startDay);
+  const prev = periodBounds(p, startDay);
+  return { kind, key: tag ? `${m}@${tag}` : m, from: cur.start, to: cur.end, prevFrom: prev.start, prevTo: prev.end, label: periodLabel(m, startDay) };
 }
 
 export type DigestSummary = {
@@ -84,6 +96,8 @@ export type DigestExtras = {
   alertCount: number;
   /** 0011: total owed to goals by saving rules (0 / absent → no line). */
   rulesOwed?: number;
+  /** 0017 (monthly only): fixed vs variable totals for the period (fixedVariable.ts); absent / both 0 → no line. */
+  fixedVariable?: { fixed: number; variable: number };
 };
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -104,6 +118,8 @@ export function buildPeriodDigest(to: string, displayName: string, s: DigestSumm
         : ` That's ${Math.abs(s.changePct)}% ${s.changePct > 0 ? "more" : "less"} than the ${what} before (${fmt(s.previousSpend)}).`;
   const lines: Array<{ head: string; items: string[] }> = [];
   if (s.topCategories.length) lines.push({ head: "Top categories", items: s.topCategories.map((c) => `${c.label}: ${fmt(c.amount)}`) });
+  const fv = x.fixedVariable;
+  if (fv && (fv.fixed > 0 || fv.variable > 0)) lines.push({ head: "Fixed and variable (estimate)", items: [`Fixed ${fmt(fv.fixed)} · Variable ${fmt(fv.variable)}`] });
   if (x.newSubscriptions.length) lines.push({ head: "New subscriptions", items: x.newSubscriptions.map((n) => `${n.merchant}${n.amount !== null ? ` ${fmt(n.amount)}` : ""}`) });
   if (x.upcomingDues.length) lines.push({ head: "Card payments coming up", items: x.upcomingDues.map((d) => `${d.label}: due ${dayLabel(d.dueDate)}${d.amount !== null ? ` (${fmt(d.amount)})` : ""}`) });
   if (x.rulesOwed && x.rulesOwed > 0) lines.push({ head: "Saving rules", items: [`You owe your goals ${fmt(x.rulesOwed)} from your saving rules: ${urls.goals ?? urls.app}`] });
@@ -135,6 +151,8 @@ export function digestsDue(
   u: { digestWeekly: boolean; digestMonthly: boolean; lastWeeklyDigest: string | null; lastMonthlyDigest: string | null; createdOn: string },
   today: string,
   localHour: number,
+  /** 0017 resolved budget month for the monthly digest (period.ts); absent = calendar. */
+  info: { startDay: number; basis: string } = { startDay: 1, basis: "calendar" },
 ): Period[] {
   if (localHour < 8) return [];
   const out: Period[] = [];
@@ -143,7 +161,7 @@ export function digestsDue(
     if (u.lastWeeklyDigest !== p.key && u.createdOn <= p.to) out.push(p);
   }
   if (u.digestMonthly) {
-    const p = lastCompletePeriod("monthly", today);
+    const p = lastCompletePeriodTagged("monthly", today, info.startDay, periodTag(info));
     if (u.lastMonthlyDigest !== p.key && u.createdOn <= p.to) out.push(p);
   }
   return out;

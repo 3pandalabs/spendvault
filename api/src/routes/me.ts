@@ -9,7 +9,9 @@ import { markUserDeleted, requireAuth } from "../auth/plugin.js";
 import { verifySecret } from "../auth/password.js";
 import { db } from "../db/index.js";
 import { accounts, alerts, calculatorScenarios, categoryRules, detectedMoveDecisions, documents, forwardingConfirmations, goalContributions, receiptItems, receipts, refundWatches, savingRuleLogs, savingRules, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
-import { isValidTimeZone } from "../lib/userTime.js";
+import { isValidTimeZone, todayFor } from "../lib/userTime.js";
+import { loadPeriodInfo } from "../lib/insights/load.js";
+import { MAX_START_DAY, monthStartOf } from "../lib/insights/period.js";
 import { isTaxTag, TAX_TAG_KEYS } from "../lib/tax.js";
 import { env } from "../env.js";
 import { keyedLimiter } from "../lib/clientKey.js";
@@ -79,6 +81,9 @@ async function meView(u: UserRow) {
     accountantClients: await clientCount(u.id),
     // 0016: place for weather saving rules.
     weatherLocation: u.weatherLat !== null && u.weatherLon !== null ? { lat: num(u.weatherLat), lon: num(u.weatherLon), place: u.weatherPlace ?? "" } : null,
+    // 0017 budget month: the setting and what it resolves to now (payday may fall back to calendar).
+    monthStart: monthStartOf(u.monthStartKind, u.monthStartDay),
+    period: await loadPeriodInfo(u.id, u.baseCurrency, todayFor(u), u),
   };
 }
 
@@ -144,13 +149,19 @@ export async function meRoutes(fastify: FastifyInstance) {
               .object({ lat: z.number().finite().min(-90).max(90), lon: z.number().finite().min(-180).max(180), place: z.string().trim().min(1).max(PLACE_MAX) })
               .strict()
               .nullable(),
+            // 0017 budget month start (lib/insights/period.ts)
+            monthStart: z.discriminatedUnion("kind", [
+              z.object({ kind: z.literal("calendar") }).strict(),
+              z.object({ kind: z.literal("day"), day: z.number().int().min(1).max(MAX_START_DAY) }).strict(),
+              z.object({ kind: z.literal("payday") }).strict(),
+            ]),
           })
           .partial()
           .strict(),
       },
     },
     async (req, reply) => {
-      const { monthlyBudget, businessName, weatherLocation, ...rest } = req.body;
+      const { monthlyBudget, businessName, weatherLocation, monthStart, ...rest } = req.body;
       if (weatherLocation && !inUsBounds(round2coord(weatherLocation.lat), round2coord(weatherLocation.lon))) return reply.code(400).send({ error: "unsupported_location", code: "VALIDATION" });
       const patch = {
         ...rest,
@@ -159,6 +170,7 @@ export async function meRoutes(fastify: FastifyInstance) {
             ? { weatherLat: null, weatherLon: null, weatherPlace: null }
             : { weatherLat: round2coord(weatherLocation.lat).toFixed(2), weatherLon: round2coord(weatherLocation.lon).toFixed(2), weatherPlace: weatherLocation.place }
           : {}),
+        ...(monthStart !== undefined ? { monthStartKind: monthStart.kind, monthStartDay: monthStart.kind === "day" ? monthStart.day : null } : {}),
         ...(businessName !== undefined ? { businessName: businessName ? businessName : null } : {}),
         ...(monthlyBudget !== undefined ? { monthlyBudget: monthlyBudget ? toDbAmount(monthlyBudget) : null } : {}),
       };

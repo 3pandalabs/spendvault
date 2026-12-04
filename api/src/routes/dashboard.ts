@@ -10,7 +10,8 @@ import { notFound } from "../lib/errors.js";
 import { computeDashboard } from "../lib/insights/dashboard.js";
 import { scopeUserIds } from "../lib/household/db.js";
 import { budgetLines } from "../lib/insights/budgets.js";
-import { alertView, loadAccountLabels, loadAvailableMonths, loadBudgets, loadCheckingBalances, loadNetWorthInputs, loadPendingTxns, loadTxns } from "../lib/insights/load.js";
+import { alertView, loadAccountLabels, loadAvailableMonths, loadBudgets, loadCheckingBalances, loadNetWorthInputs, loadPendingTxns, loadPeriodInfo, loadTxns } from "../lib/insights/load.js";
+import { periodBounds, periodKeyOf, periodOfKey, shiftDate, shiftTxns, unshiftDate } from "../lib/insights/period.js";
 import { computeNetWorth } from "../lib/insights/networth.js";
 import { detectRecurring } from "../lib/insights/recurring.js";
 import { computeSafeToSpend, pendingSpend } from "../lib/insights/safeToSpend.js";
@@ -27,14 +28,14 @@ import { spendSplitParts } from "../lib/txnTools.js";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const recomputeLimiter = keyedLimiter(10, 60 * 60_000);
 
-async function userBasics(userId: string): Promise<{ currency: string; monthlyBudget: number | null; today: string }> {
+async function userBasics(userId: string): Promise<{ currency: string; monthlyBudget: number | null; today: string; monthStartKind: string | null; monthStartDay: number | null }> {
   const [u] = await db
-    .select({ c: users.baseCurrency, mb: users.monthlyBudget, tz: users.timezone })
+    .select({ c: users.baseCurrency, mb: users.monthlyBudget, tz: users.timezone, msk: users.monthStartKind, msd: users.monthStartDay })
     .from(users)
     .where(and(eq(users.id, userId), isNull(users.deletedAt)))
     .limit(1);
   const currency = u?.c ?? "INR";
-  return { currency, monthlyBudget: toNum(u?.mb), today: todayFor({ timezone: u?.tz, baseCurrency: currency }) };
+  return { currency, monthlyBudget: toNum(u?.mb), today: todayFor({ timezone: u?.tz, baseCurrency: currency }), monthStartKind: u?.msk ?? null, monthStartDay: u?.msd ?? null };
 }
 
 export async function dashboardRoutes(fastify: FastifyInstance) {
@@ -54,20 +55,29 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
     },
     async (req) => {
       const userId = req.userId!;
-      const { currency, monthlyBudget, today } = await userBasics(userId);
+      const basics = await userBasics(userId);
+      const { currency, monthlyBudget, today } = basics;
+      // 0017 budget month: every month key below is a PERIOD key; rows are shifted back
+      // startDay − 1 days so the month-based math runs unchanged (lib/insights/period.ts).
+      // Calendar (the default) shifts nothing.
+      const info = await loadPeriodInfo(userId, currency, today, basics);
+      const sd = info.startDay;
+      const thisPeriod = periodKeyOf(today, sd);
       // Household scope: every member's rows (or one member's) in the caller's base currency.
       const scope = await scopeUserIds(userId, req.query.scope, req.query.member);
       const ids = scope.ids;
       const household = req.query.scope === "household" && scope.members.length > 0;
-      const months = await Promise.all(ids.map((id) => loadAvailableMonths(id, currency)));
+      const months = await Promise.all(ids.map((id) => loadAvailableMonths(id, currency, sd)));
       const withData = [...new Set(months.flat())].sort().reverse();
       // Always open on the current month (Anil, 2026-12-02), even before anything has
       // posted: pending charges show there. The picker lists it too.
-      const month = req.query.month ?? monthOf(today);
-      const availableMonths = withData.length && !withData.includes(monthOf(today)) ? [monthOf(today), ...withData] : withData;
+      const month = req.query.month ?? thisPeriod;
+      const availableMonths = withData.length && !withData.includes(thisPeriod) ? [thisPeriod, ...withData] : withData;
       const nameOf = new Map(scope.members.map((m) => [m.userId, m.displayName.split(/\s+/)[0] || m.displayName]));
+      const winFrom = periodBounds(addMonths(month, -11), sd).start;
+      const winTo = periodBounds(month, sd).end;
       const [txnLists, accountLists, recent, itemizedLists, counts] = await Promise.all([
-        Promise.all(ids.map((id) => loadTxns(id, currency, monthStart(addMonths(month, -11)), monthEnd(month)))),
+        Promise.all(ids.map((id) => loadTxns(id, currency, winFrom, winTo).then((rows) => shiftTxns(rows, sd)))),
         Promise.all(
           ids.map((id) =>
             loadAccountLabels(id).then((list) => (household && id !== userId ? list.map((a) => ({ ...a, label: `${a.label} (${nameOf.get(id) ?? "partner"})` })) : list)),
@@ -79,7 +89,7 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
           .where(and(eq(alerts.userId, userId), isNull(alerts.dismissedAt)))
           .orderBy(desc(alerts.createdAt))
           .limit(5),
-        Promise.all(ids.map((id) => loadItemizedTxns(id, monthStart(addMonths(month, -11)), monthEnd(month)))),
+        Promise.all(ids.map((id) => loadItemizedTxns(id, winFrom, winTo))),
         receiptCounts(userId),
       ]);
       // User splits (Transactions > Split) win over receipt item splits for the same transaction.
@@ -90,10 +100,12 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       const splits = receiptSplits(itemized);
       const catOf = new Map(txns.map((t) => [t.id, t.category]));
       for (const [id, parts] of userSplits) if (catOf.has(id)) splits.set(id, spendSplitParts(catOf.get(id)!, parts));
-      const data = computeDashboard({ txns, currency, month, today, availableMonths, accounts, splits });
-      // Same rows as the spend totals (base currency, non-superseded), this month only.
+      const computed = computeDashboard({ txns, currency, month, today: shiftDate(today, sd), availableMonths, accounts, splits });
+      // `daily` was built on shifted dates: give the real ones back.
+      const data = { ...computed, daily: computed.daily.map((d) => ({ ...d, date: unshiftDate(d.date, sd) })) };
+      // Same rows as the spend totals (base currency, non-superseded), this period only.
       const inBase = new Set(txns.map((t) => t.id));
-      const inMonth = [...itemized].filter(([id, t]) => inBase.has(id) && monthOf(t.postedOn) === month).map(([, t]) => t);
+      const inMonth = [...itemized].filter(([id, t]) => inBase.has(id) && periodKeyOf(t.postedOn, sd) === month).map(([, t]) => t);
       // Personal planning numbers (never combined): only for the caller's own view of the current month.
       let safeToSpend = null;
       let budgetSummary = null;
@@ -102,22 +114,25 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       let pending: { count: number; amount: number } | null = null;
       if (!household) {
         upcomingDues = (await loadCardDues(userId, today)).filter((d) => ["overdue", "due_soon", "upcoming"].includes(d.status) && (d.daysUntilDue ?? 99) <= 14);
+        // Safe to spend stays on the CALENDAR month (ROUTES.md "Budget month"); pending and
+        // the budget summary follow the period.
         const thisMonth = monthOf(today);
+        const cur = periodBounds(thisPeriod, sd);
         const [budgetRows, nw, recentTxns, pendingRows] = await Promise.all([
           loadBudgets(userId),
           loadNetWorthInputs(userId),
-          month === thisMonth ? loadTxns(userId, currency, addDays(today, -400)) : Promise.resolve(null),
-          // 0012: pending bank rows, never in the totals above; the current month only.
-          loadPendingTxns(userId, currency, monthStart(thisMonth), monthEnd(thisMonth)),
+          month === thisPeriod ? loadTxns(userId, currency, addDays(today, -400)) : Promise.resolve(null),
+          // 0012: pending bank rows, never in the totals above; the current period (and calendar month) only.
+          loadPendingTxns(userId, currency, [cur.start, monthStart(thisMonth)].sort()[0], [cur.end, monthEnd(thisMonth)].sort()[1]),
         ]);
-        pending = pendingSpend(pendingRows, currency, thisMonth);
+        pending = pendingSpend(shiftTxns(pendingRows, sd), currency, thisPeriod);
         if (recentTxns) {
           const categoryBudgetTotal = budgetRows.reduce((s, b) => s + b.amount, 0);
           safeToSpend = computeSafeToSpend({ txns: recentTxns, currency, today, recurring: detectRecurring(recentTxns, currency, today), monthlyBudget, categoryBudgetTotal, pending: pendingRows });
         }
         if (budgetRows.length) {
           // Rollover needs earlier months: the 400-day window covers MAX_ROLLOVER_MONTHS.
-          const lines = budgetLines(recentTxns ?? txns, currency, month, budgetRows);
+          const lines = budgetLines(recentTxns ? shiftTxns(recentTxns, sd) : txns, currency, month, budgetRows);
           budgetSummary = { count: lines.length, over: lines.filter((l) => l.status === "over").length, near: lines.filter((l) => l.status === "near").length, top: lines.slice(0, 3) };
         }
         const n = computeNetWorth({ currency, ...nw });
@@ -125,6 +140,7 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       }
       return {
         ...data,
+        period: periodOfKey(month, info),
         scope: household ? "household" : "me",
         members: scope.members.map((m) => ({ userId: m.userId, displayName: m.displayName, isMe: m.userId === userId })),
         recentAlerts: household ? [] : recent.map(alertView),

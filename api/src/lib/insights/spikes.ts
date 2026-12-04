@@ -55,6 +55,10 @@ export type SpikeInput = {
   budgets?: readonly BudgetInput[];
   monthlyBudget?: number | null;
   monthlyRollover?: Rollover;
+  /** 0017 budget month start day (period.ts) for over-budget alerts; 1 / absent = calendar. */
+  startDay?: number;
+  /** Over-budget dedupe tag (`p` payday / `d<day>`), see budgetAlerts. */
+  periodTag?: string | null;
 };
 
 /** Scheduled big payments: never a "daily spike" (rent day is not a surprise). */
@@ -67,6 +71,8 @@ export function detectSpikes(input: SpikeInput): AlertCandidate[] {
   const largeNew = largeNewMerchants(ctx);
   // A day explained by one flagged new-merchant charge gets one alert, not two.
   const flagged = new Set(largeNew.map((a) => String(a.data?.transactionId)));
+  const recDups = recurringDuplicateAlerts(ctx);
+  const recDupIds = new Set(recDups.flatMap((a) => a.data?.transactionIds as string[]));
   return [
     ...categorySpikes(ctx),
     ...dailySpikes({ ...ctx, entries: ctx.entries.filter((e) => !flagged.has(e.txn.id)) }),
@@ -74,9 +80,12 @@ export function detectSpikes(input: SpikeInput): AlertCandidate[] {
     ...priceHikes(ctx),
     ...feeAlerts(ctx),
     ...annualFeeDueAlerts(ctx),
-    ...duplicateAlerts(ctx),
+    // A double charge on a recurring merchant is a `duplicate_charge`, never also a `duplicate`.
+    ...duplicateAlerts(ctx).filter((a) => !(a.data?.transactionIds as string[]).some((id) => recDupIds.has(id))),
+    ...subscriptionPriceUps(ctx),
+    ...recDups,
     ...newSubscriptionAlerts(ctx),
-    ...budgetAlerts({ txns, currency: input.currency, today: input.today, budgets: input.budgets ?? [], monthlyBudget: input.monthlyBudget, monthlyRollover: input.monthlyRollover }),
+    ...budgetAlerts({ txns, currency: input.currency, today: input.today, budgets: input.budgets ?? [], monthlyBudget: input.monthlyBudget, monthlyRollover: input.monthlyRollover, startDay: input.startDay, periodTag: input.periodTag }),
   ];
 }
 
@@ -344,4 +353,112 @@ export function duplicateAlerts(ctx: Ctx): AlertCandidate[] {
         data: { transactionIds: [d.a.id, d.b.id] },
       };
     });
+}
+
+// ------------------------------------------------------------- subscription_price_up (0017)
+
+/** A new price counts when it started this many days ago at most (like price_hike). */
+const PRICE_UP_MAX_DAYS = 60;
+
+/** Rise ≥ max(1 unit, 5%) of the previous typical amount. */
+export const isPriceUp = (latest: number, previous: number) => previous > 0 && latest - previous >= Math.max(1, 0.05 * previous) - 1e-9;
+
+/**
+ * Subscription-like recurring charges whose latest price is up by ≥ max(1 unit, 5%)
+ * over the previous typical amount. Rises big enough for `price_hike` keep that
+ * alert instead (r.priceChanged), so one rise is never two alerts.
+ */
+export function subscriptionPriceUps(ctx: Pick<Ctx, "recurring" | "currency" | "today">): AlertCandidate[] {
+  const out: AlertCandidate[] = [];
+  for (const r of ctx.recurring) {
+    if (!isSubscriptionLike(r) || r.priceChanged || r.previousTypical === null) continue;
+    const age = daysBetween(r.latestPriceSince, ctx.today);
+    if (age < 0 || age > PRICE_UP_MAX_DAYS || !isPriceUp(r.latestAmount, r.previousTypical)) continue;
+    const prev = r.previousTypical;
+    const fmt = (n: number) => formatMoney(n, ctx.currency);
+    const perYear = r.cadence === "weekly" ? 52 : r.cadence === "monthly" ? 12 : 1;
+    out.push({
+      kind: "subscription_price_up",
+      dedupeKey: `subscription_price_up:${r.merchantKey}:${r.latestPriceSince}`,
+      title: `${r.merchant} now costs ${fmt(r.latestAmount)}`,
+      body:
+        `${r.merchant} charged ${fmt(r.latestAmount)} on ${dayLabel(r.latestPriceSince)}, up from ${fmt(prev)} before. ` +
+        `At this price that's about ${fmt((r.latestAmount - prev) * perYear)} more a year. If you didn't expect it, check your plan with them.`,
+      category: r.category,
+      merchant: r.merchant,
+      amount: round2(r.latestAmount),
+      baseline: round2(prev),
+      periodStart: r.latestPriceSince,
+      data: { cadence: r.cadence },
+    });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------- duplicate_charge (0017)
+
+export type ChargePair = { a: Txn; b: Txn };
+
+/** Same merchant, exact same amount, same or next day, compatible account, not manual, not alert-vs-other. */
+function sameChargePairs(txns: readonly Txn[]): ChargePair[] {
+  const cands = txns
+    .filter((t) => isSpendDebit(t) && t.sourceKind !== "manual")
+    .sort((x, y) => x.postedOn.localeCompare(y.postedOn) || x.id.localeCompare(y.id));
+  const used = new Set<string>();
+  const out: ChargePair[] = [];
+  for (let i = 0; i < cands.length; i++) {
+    const a = cands[i];
+    if (used.has(a.id)) continue;
+    for (let j = i + 1; j < cands.length; j++) {
+      const b = cands[j];
+      if (daysBetween(a.postedOn, b.postedOn) > 1) break;
+      if (used.has(b.id)) continue;
+      if (merchantKey(a.merchant) !== merchantKey(b.merchant) || Math.abs(a.amount - b.amount) >= 0.005) continue;
+      if (a.accountId && b.accountId && a.accountId !== b.accountId) continue;
+      if (a.sourceKind !== b.sourceKind && (a.sourceKind === "alert" || b.sourceKind === "alert")) continue;
+      used.add(a.id);
+      used.add(b.id);
+      out.push({ a, b });
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Double charges on recurring/subscription merchants: a pair from sameChargePairs
+ * whose merchant is recurring once the second charge of every pair is left out
+ * (a double charge breaks the interval pattern otherwise). Second charge ≤ 30 days
+ * old. `txns` = usable base-currency rows.
+ */
+export function recurringDuplicates(txns: readonly Txn[], currency: string, today: string): ChargePair[] {
+  const all = sameChargePairs(txns);
+  const recent = all.filter((p) => {
+    const age = daysBetween(p.b.postedOn, today);
+    return age >= 0 && age <= 30;
+  });
+  if (!recent.length) return [];
+  const seconds = new Set(all.map((p) => p.b.id));
+  const recurring = new Set(detectRecurring(txns.filter((t) => !seconds.has(t.id)), currency, today).map((r) => r.merchantKey));
+  return recent.filter((p) => recurring.has(merchantKey(p.a.merchant)));
+}
+
+export function recurringDuplicateAlerts(ctx: Pick<Ctx, "txns" | "currency" | "today">): AlertCandidate[] {
+  return recurringDuplicates(ctx.txns, ctx.currency, ctx.today).map(({ a, b }) => {
+    const amt = formatMoney(a.amount, ctx.currency);
+    const when = a.postedOn === b.postedOn ? `on ${dayLabel(a.postedOn)}` : `on ${dayLabel(a.postedOn, false)} and ${dayLabel(b.postedOn)}`;
+    return {
+      kind: "duplicate_charge" as const,
+      dedupeKey: `duplicate_charge:${a.id}:${b.id}`,
+      title: `${a.merchant} may have charged you twice`,
+      body:
+        `${a.merchant} usually charges you once, but there are two charges of ${amt} ${when}. ` +
+        `If you only expected one, ask ${a.merchant} or your bank to refund the extra charge.`,
+      category: a.category,
+      merchant: a.merchant,
+      amount: round2(a.amount),
+      periodStart: a.postedOn,
+      data: { transactionIds: [a.id, b.id] },
+    };
+  });
 }
