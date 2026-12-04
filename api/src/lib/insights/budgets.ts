@@ -6,7 +6,8 @@
 // budget bar and the Overview category total always agree.
 
 import type { AlertCandidate } from "./spikes.js";
-import { addMonths, categoryLabel, formatMoney, monthLabel, monthOf, monthStart, round2, spendEntries, threshold, usable, type Txn } from "./util.js";
+import { periodLabel, shiftDate, shiftTxns, unshiftDate } from "./period.js";
+import { addMonths, categoryLabel, formatMoney, isSpendCategory, median, monthOf, monthStart, round2, spendEntries, threshold, usable, type Txn } from "./util.js";
 
 /** Rollover settings (0005). `since` = first month (YYYY-MM) whose leftover carries; null = off. */
 export type Rollover = { unspent: boolean; overspend: boolean; since: string | null };
@@ -167,6 +168,42 @@ export function suggestBudgets(opts: { txns: readonly Txn[]; currency: string; t
   return out.sort((a, b) => b.average - a.average || a.category.localeCompare(b.category));
 }
 
+export type TargetSuggestion = { category: string; label: string; suggested: number; basis: "median_3m" };
+
+/** GET /budgets/suggestions step: USD (and any non-INR currency) 10, INR 500. */
+export const targetStep = (currency: string) => (currency === "INR" ? 500 : 10);
+
+/** Nearest multiple of the currency's step, at least one step. */
+export function roundTarget(n: number, currency: string): number {
+  const step = targetStep(currency);
+  return Math.max(step, Math.round(n / step) * step);
+}
+
+/**
+ * Suggested targets (0017, GET /budgets/suggestions): for every spend category
+ * (essentials included, fees left out) the median of its totals over the 3
+ * full months before `today`'s month (0 for a month without spend), only when
+ * it had spend in at least 2 of them, rounded with roundTarget. Months are
+ * whatever `txns`/`today` are keyed by: callers pass shifted rows for a
+ * budget month that doesn't start on the 1st (period.ts).
+ */
+export function suggestTargets(opts: { txns: readonly Txn[]; currency: string; today: string }): { months: string[]; items: TargetSuggestion[] } {
+  const { currency } = opts;
+  const cur = monthOf(opts.today);
+  const months = [3, 2, 1].map((n) => addMonths(cur, -n));
+  const per = months.map((m) => categorySpend(opts.txns, currency, m));
+  const cats = new Set(per.flatMap((m) => [...m.keys()]));
+  const items: TargetSuggestion[] = [];
+  for (const cat of cats) {
+    if (NO_SUGGEST.has(cat) || !isSpendCategory(cat)) continue;
+    const vals = per.map((m) => m.get(cat) ?? 0);
+    if (vals.filter((v) => v > 0).length < 2) continue;
+    items.push({ category: cat, label: categoryLabel(cat), suggested: roundTarget(median(vals), currency), basis: "median_3m" });
+  }
+  items.sort((a, b) => b.suggested - a.suggested || a.category.localeCompare(b.category));
+  return { months, items };
+}
+
 /**
  * Over-budget alerts for the current month and the one before it (late
  * statements fill in last month after it ended). One per category per month
@@ -180,39 +217,50 @@ export function budgetAlerts(opts: {
   budgets: readonly BudgetInput[];
   monthlyBudget?: number | null;
   monthlyRollover?: Rollover;
+  /** 0017 budget month start day (period.ts); 1 / absent = calendar months. */
+  startDay?: number;
+  /** Dedupe tag (period.ts `periodTag`: `p` for payday, `d<day>`); default `d<startDay>` when > 1. */
+  periodTag?: string | null;
 }): AlertCandidate[] {
-  const { currency, today } = opts;
+  const { currency } = opts;
+  const sd = opts.startDay ?? 1;
+  const txns = shiftTxns(opts.txns, sd);
+  const today = shiftDate(opts.today, sd);
   const fmt = (n: number) => formatMoney(n, currency);
   const cur = monthOf(today);
+  const tag = opts.periodTag !== undefined ? opts.periodTag : sd > 1 ? `d${sd}` : null;
+  const sfx = sd > 1 && tag ? `:${tag}` : "";
   const out: AlertCandidate[] = [];
   for (const month of [addMonths(cur, -1), cur]) {
-    for (const l of budgetLines(opts.txns, currency, month, opts.budgets)) {
+    const when = periodLabel(month, sd);
+    const periodStart = unshiftDate(monthStart(month), sd);
+    for (const l of budgetLines(txns, currency, month, opts.budgets)) {
       if (l.status !== "over" || l.budget <= 0) continue;
       const label = l.label.toLowerCase();
       const what = l.rolledOver !== 0 ? `${fmt(l.available)} budget (with rollover)` : `${fmt(l.budget)} budget`;
       out.push({
         kind: "over_budget",
-        dedupeKey: `over_budget:${l.category}:${month}`,
+        dedupeKey: `over_budget:${l.category}:${month}${sfx}`,
         title: `Over your ${label} budget`,
-        body: `You've spent ${fmt(l.spent)} on ${label} in ${monthLabel(month)}, ${fmt(l.spent - l.available)} over your ${what}.`,
+        body: `You've spent ${fmt(l.spent)} on ${label} in ${when}, ${fmt(l.spent - l.available)} over your ${what}.`,
         category: l.category,
         amount: l.spent,
         baseline: l.available,
-        periodStart: monthStart(month),
+        periodStart,
       });
     }
-    const total = overallBudgetLine(opts.txns, currency, month, opts.monthlyBudget, opts.monthlyRollover);
+    const total = overallBudgetLine(txns, currency, month, opts.monthlyBudget, opts.monthlyRollover);
     if (total && total.status === "over") {
       const spent = total.spent;
       const mb = total.available;
       out.push({
         kind: "over_budget",
-        dedupeKey: `over_budget:total:${month}`,
+        dedupeKey: `over_budget:total:${month}${sfx}`,
         title: `Over your monthly budget`,
-        body: `You've spent ${fmt(spent)} in ${monthLabel(month)}, ${fmt(spent - mb)} over your ${fmt(mb)} monthly budget${total.rolledOver !== 0 ? " (with rollover)" : ""}.`,
+        body: `You've spent ${fmt(spent)} in ${when}, ${fmt(spent - mb)} over your ${fmt(mb)} monthly budget${total.rolledOver !== 0 ? " (with rollover)" : ""}.`,
         amount: spent,
         baseline: round2(mb),
-        periodStart: monthStart(month),
+        periodStart,
       });
     }
   }

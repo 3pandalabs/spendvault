@@ -16,6 +16,7 @@
 // Synthetic kinds (no transaction; hitId = `${ruleId}:${date}`):
 //   schedule: `amount` on startsOn and every week / 2 weeks / month after.
 //   challenge_52: week n earns n × step (or (53 − n) × step reversed), 52 weeks.
+//   challenge_365 (0017): day n earns n × step (or (366 − n) × step reversed), 365 days.
 //   spend_less: per completed week/month, max(0, baseline − matched spend).
 //   cancelled_subscription: a detected subscription's monthly amount, once a
 //     month after its expected charge didn't come.
@@ -65,6 +66,7 @@ export const SAVING_RULE_KINDS = [
   "refund",
   "habit",
   "weather",
+  "challenge_365",
 ] as const;
 export type SavingRuleKind = (typeof SAVING_RULE_KINDS)[number];
 /** Kinds whose hits are transactions; the rest are synthetic (transactionId null). */
@@ -82,6 +84,8 @@ export type RuleLimits = {
   scheduleMax: number;
   subscriptionMax: number;
   challengeStepMax: number;
+  challenge365StepMax: number;
+  challenge365DefaultStep: number;
   habitMax: number;
   weatherMax: number;
   baselineMax: number;
@@ -89,8 +93,8 @@ export type RuleLimits = {
   roundTo: readonly number[];
 };
 export const RULE_LIMITS: Readonly<Record<"USD" | "INR", RuleLimits>> = {
-  USD: { perPurchaseMax: 10_000, scheduleMax: 10_000, subscriptionMax: 10_000, challengeStepMax: 100, habitMax: 100, weatherMax: 100, baselineMax: 1_000_000, paydayDefaultMin: 200, roundTo: [1, 2, 5] },
-  INR: { perPurchaseMax: 500_000, scheduleMax: 500_000, subscriptionMax: 500_000, challengeStepMax: 5_000, habitMax: 5_000, weatherMax: 5_000, baselineMax: 50_000_000, paydayDefaultMin: 10_000, roundTo: [10, 50, 100] },
+  USD: { perPurchaseMax: 10_000, scheduleMax: 10_000, subscriptionMax: 10_000, challengeStepMax: 100, challenge365StepMax: 1, challenge365DefaultStep: 0.01, habitMax: 100, weatherMax: 100, baselineMax: 1_000_000, paydayDefaultMin: 200, roundTo: [1, 2, 5] },
+  INR: { perPurchaseMax: 500_000, scheduleMax: 500_000, subscriptionMax: 500_000, challengeStepMax: 5_000, challenge365StepMax: 50, challenge365DefaultStep: 1, habitMax: 5_000, weatherMax: 5_000, baselineMax: 50_000_000, paydayDefaultMin: 10_000, roundTo: [10, 50, 100] },
 };
 export const ruleLimits = (currency: string | null | undefined): RuleLimits => (currency === "INR" ? RULE_LIMITS.INR : RULE_LIMITS.USD);
 
@@ -104,6 +108,7 @@ export const PERCENT_PURCHASE_MIN = 0.1;
 export const PERCENT_PURCHASE_MAX = 50;
 export const REFUND_MAX_PCT = 100;
 export const CHALLENGE_WEEKS = 52;
+export const CHALLENGE_DAYS = 365;
 /** habit: "I did it" logs per rule per date (rule field max_per_day). */
 export const HABIT_MAX_PER_DAY = 10;
 export const HABIT_DEFAULT_PER_DAY = 1;
@@ -272,6 +277,17 @@ export function challengeWeeks(startsOn: string, step: number, reverse: boolean,
   return out;
 }
 
+/** challenge_365 (0017): [date, amount] per day reached so far (day n = startsOn + n − 1 earns n × step, or (366 − n) × step reversed). */
+export function challengeDays(startsOn: string, step: number, reverse: boolean, today: string): Array<[string, number]> {
+  const out: Array<[string, number]> = [];
+  for (let n = 1; n <= CHALLENGE_DAYS; n++) {
+    const d = addDays(startsOn, n - 1);
+    if (d > today) break;
+    out.push([d, round2((reverse ? CHALLENGE_DAYS + 1 - n : n) * step)]);
+  }
+  return out;
+}
+
 type Period = { start: string; end: string };
 const periodOf = (d: string, cadence: RuleCadence): Period => {
   if (cadence === "month") return { start: monthStart(monthOf(d)), end: monthEnd(monthOf(d)) };
@@ -366,6 +382,8 @@ export function ruleHits(
       if (r.cadence) for (const d of scheduleDates(r.startsOn, r.cadence, today)) synth(r, d, r.amount);
     } else if (r.kind === "challenge_52") {
       for (const [d, a] of challengeWeeks(r.startsOn, r.amount, Boolean(r.reverse), today)) synth(r, d, a);
+    } else if (r.kind === "challenge_365") {
+      for (const [d, a] of challengeDays(r.startsOn, r.amount, Boolean(r.reverse), today)) synth(r, d, a);
     } else if (r.kind === "spend_less") {
       for (const [d, a] of spendLessPeriods(r, rows, today)) synth(r, d, a);
     } else if (r.kind === "cancelled_subscription") {

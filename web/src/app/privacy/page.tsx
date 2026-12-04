@@ -140,6 +140,11 @@ export default function PrivacyPage() {
           (rain, snow, high and low) in a table shared by everyone at the same rounded location, with no user attached. The Weather Service
           gets only the rounded coordinates, never your name, email, account or anything about you. You can clear the place at any time; deleting your account deletes it.
         </p>
+        <p>
+          Budget month: we store when your month starts (the 1st, a day you pick, or payday). For payday we work it out each time from income
+          already in your transactions; nothing extra is collected. Fixed vs variable totals, suggested budget targets, and price-rise and
+          double-charge alerts are worked out from those same transactions.
+        </p>
         <H3>Ask SpendVault (only if you use it)</H3>
         <p>
           We record that you asked a question and how many AI tokens it used, so we can apply the daily limit and watch costs. We don&apos;t

@@ -6,7 +6,8 @@ import { db } from "../../db/index.js";
 import { accounts, alerts, budgets, documents, netWorthItems, transactions } from "../../db/schema.js";
 import { institutionName } from "../institutions.js";
 import { num, toNum } from "../money.js";
-import type { Txn } from "./util.js";
+import { addDays, type Txn } from "./util.js";
+import { monthStartOf, paydayDates, PAYDAY_LOOKBACK_DAYS, resolveMonthStart, type PeriodBasisInfo } from "./period.js";
 import type { BudgetInput, Rollover } from "./budgets.js";
 
 /**
@@ -52,13 +53,35 @@ async function selectTxns(userId: string, currency: string, pending: boolean, fr
   return rows.map((r) => ({ ...r, amount: num(r.amount), direction: r.direction === "credit" ? "credit" : "debit" }));
 }
 
-/** Months with any non-superseded, posted transaction in the currency, newest first. */
-export async function loadAvailableMonths(userId: string, currency: string): Promise<string[]> {
+/**
+ * Months with any non-superseded, posted transaction in the currency, newest first.
+ * `startDay` (0017 budget month, period.ts): keys are period keys (dates shifted back startDay − 1 days).
+ */
+export async function loadAvailableMonths(userId: string, currency: string, startDay = 1): Promise<string[]> {
+  const shift = Math.max(0, Math.min(27, Math.trunc(startDay) - 1));
   const rows = await db.execute<{ m: string }>(sql`
-    SELECT DISTINCT to_char(posted_on, 'YYYY-MM') AS m FROM transactions
+    SELECT DISTINCT to_char(posted_on - ${shift}::int, 'YYYY-MM') AS m FROM transactions
     WHERE user_id = ${userId} AND superseded_by IS NULL AND pending = false AND currency = ${currency}
     ORDER BY m DESC`);
   return rows.rows.map((r) => r.m);
+}
+
+/**
+ * The budget month in use (0017): the user's setting resolved against their recent
+ * income for `payday` (one small query only then). `recent` = rows already loaded
+ * that cover the payday look-back, to skip the query.
+ */
+export async function loadPeriodInfo(
+  userId: string,
+  currency: string,
+  today: string,
+  u: { monthStartKind: string | null; monthStartDay: number | null },
+  recent?: readonly Txn[],
+): Promise<PeriodBasisInfo> {
+  const ms = monthStartOf(u.monthStartKind, u.monthStartDay);
+  if (ms.kind !== "payday") return resolveMonthStart(ms);
+  const rows = recent ?? (await loadTxns(userId, currency, addDays(today, -PAYDAY_LOOKBACK_DAYS), today));
+  return resolveMonthStart(ms, paydayDates(rows, currency, today));
 }
 
 type AccountRow = typeof accounts.$inferSelect;

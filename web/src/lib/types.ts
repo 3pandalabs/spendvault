@@ -69,6 +69,22 @@ export type Me = User & {
   billing?: BillingState;
   /** Businesses that shared read-only accountant access with this user. */
   accountantClients?: number;
+  /** 0017 budget month: the setting and what it resolves to now. */
+  monthStart?: MonthStart;
+  period?: PeriodBasisInfo;
+};
+
+// ---- 0017 budget month ----
+export type MonthStart = { kind: "calendar" } | { kind: "day"; day: number } | { kind: "payday" };
+export type PeriodBasisInfo = { startDay: number; basis: "calendar" | "day" | "payday" | "payday_not_found"; paydayOn: string | null };
+export type Period = PeriodBasisInfo & { month: string; start: string; end: string; label: string };
+export type BudgetTargets = { month: string; currency: Currency; months: string[]; items: Array<{ category: CategoryKey; label: string; suggested: number; basis: "median_3m" }> };
+export type FixedVariable = {
+  month: string;
+  currency: Currency;
+  period: Period;
+  fixed: { total: number; items: Array<{ merchant: string; amount: number; category: CategoryKey }> };
+  variable: { total: number; byCategory: Array<{ category: CategoryKey; label: string; amount: number }> };
 };
 
 export type Plan = "free" | "plus";
@@ -92,6 +108,8 @@ export type BillingPlans = {
 };
 
 export type MePatch = {
+  /** 0017 budget month start. */
+  monthStart?: MonthStart;
   displayName?: string;
   alertEmails?: boolean;
   deleteOriginals?: boolean;
@@ -319,7 +337,9 @@ export type AlertKind =
   | "refund_missing"
   | "trial_converted"
   | "statement_ready"
-  | "annual_fee_due";
+  | "annual_fee_due"
+  | "subscription_price_up"
+  | "duplicate_charge";
 
 export type Alert = {
   id: string;
@@ -341,6 +361,8 @@ export type Dashboard = {
   month: string;
   currency: Currency;
   availableMonths: string[];
+  /** 0017: the period shown (calendar month by default). */
+  period?: Period;
   totals: { spend: number; previousMonthSpend: number; avg3MonthSpend: number; income: number; txnCount: number };
   byCategory: Array<{ category: CategoryKey; label: string; amount: number; previous: number; avg3: number; share: number }>;
   byAccount: Array<{ accountId: string; label: string; amount: number }>;
@@ -423,6 +445,8 @@ export type Rollover = { unspent: boolean; overspend: boolean; since: string | n
 export type Budgets = {
   month: string;
   currency: Currency;
+  /** 0017: the period shown (calendar month by default). */
+  period?: Period;
   monthlyBudget: number | null;
   totals: { budgeted: number; spent: number; spentInBudgeted: number };
   items: BudgetLine[];
@@ -669,7 +693,8 @@ export type AnySavingRuleKind =
   | "percent_of_purchase"
   | "spend_less"
   | "cancelled_subscription"
-  | "refund";
+  | "refund"
+  | "challenge_365";
 export type SavingRule = {
   id: string;
   goalId: string;

@@ -8,7 +8,9 @@ import { env } from "../../env.js";
 import { sendMail } from "../mailer.js";
 import { toDbAmount, toNum } from "../money.js";
 import { buildDigest } from "./digest.js";
-import { loadBudgets, loadTxns, monthlyRolloverOf } from "./load.js";
+import { loadBudgets, loadPeriodInfo, loadTxns, monthlyRolloverOf } from "./load.js";
+import { fixedVariableSplit } from "./fixedVariable.js";
+import { periodTag } from "./period.js";
 import { effectivePlan, hasFeature } from "../plan.js";
 import { detectSpikes } from "./spikes.js";
 import { addDays } from "./util.js";
@@ -37,6 +39,8 @@ export async function recomputeAlertsForUser(userId: string): Promise<number> {
       budgetRolloverUnspent: users.budgetRolloverUnspent,
       budgetRolloverOverspend: users.budgetRolloverOverspend,
       budgetRolloverSince: users.budgetRolloverSince,
+      monthStartKind: users.monthStartKind,
+      monthStartDay: users.monthStartDay,
     })
     .from(users)
     .where(and(eq(users.id, userId), isNull(users.deletedAt)))
@@ -50,8 +54,19 @@ export async function recomputeAlertsForUser(userId: string): Promise<number> {
     loadReturnAlertReceipts(userId, addDays(today, -400)),
     syncRefundWatches(userId),
   ]);
+  // 0017 budget month: over-budget alerts follow it (the 400 days above cover the payday look-back).
+  const info = await loadPeriodInfo(userId, u.baseCurrency, today, u, txns);
   const candidates = [
-    ...detectSpikes({ txns, currency: u.baseCurrency, today, budgets: budgetRows, monthlyBudget: toNum(u.monthlyBudget), monthlyRollover: monthlyRolloverOf(u) }),
+    ...detectSpikes({
+      txns,
+      currency: u.baseCurrency,
+      today,
+      budgets: budgetRows,
+      monthlyBudget: toNum(u.monthlyBudget),
+      monthlyRollover: monthlyRolloverOf(u),
+      startDay: info.startDay,
+      periodTag: periodTag(info),
+    }),
     // Reminders (0003): card dues, return windows/warranties, missing refunds, trials that turned paid.
     ...cardDueAlerts(dues, today),
     ...returnWindowAlerts(receiptRows, today),
@@ -146,6 +161,8 @@ async function sendPeriodDigests(now = new Date()): Promise<number> {
       plan: users.plan,
       planStatus: users.planStatus,
       planRenewsAt: users.planRenewsAt,
+      monthStartKind: users.monthStartKind,
+      monthStartDay: users.monthStartDay,
     })
     .from(users)
     .where(and(isNull(users.deletedAt), sql`(${users.digestWeekly} OR ${users.digestMonthly})`))
@@ -157,7 +174,10 @@ async function sendPeriodDigests(now = new Date()): Promise<number> {
     try {
       const tz = userTimeZone(u);
       const today = todayFor(u, now);
-      const due = digestsDue({ ...u, createdOn: u.createdAt.toISOString().slice(0, 10) }, today, hourIn(tz, now));
+      const hour = hourIn(tz, now);
+      // 0017: the monthly digest follows the budget month (a payday look-up only for payday users, from 8am).
+      const info = u.digestMonthly && hour >= 8 ? await loadPeriodInfo(u.id, u.baseCurrency, today, u) : undefined;
+      const due = digestsDue({ ...u, createdOn: u.createdAt.toISOString().slice(0, 10) }, today, hour, info);
       for (const p of due) sent += await sendOneDigest(u, p, today);
     } catch (err) {
       log("period digest failed", { userId: u.id, error: String(err).slice(0, 200) });
@@ -179,9 +199,15 @@ async function sendOneDigest(u: { id: string; email: string; displayName: string
     )
     .returning({ id: users.id });
   if (!claimed.length) return 0;
-  const txns = await loadTxns(u.id, u.baseCurrency, p.prevFrom, p.to);
+  // Monthly: 400 days back for the fixed/variable split's recurring detection (0017).
+  const txns = await loadTxns(u.id, u.baseCurrency, p.kind === "monthly" ? addDays(p.to, -400) : p.prevFrom, p.to);
   const summary = summarizePeriod(txns, u.baseCurrency, p);
   if (!digestWorthSending(summary)) return 0;
+  let fixedVariable: { fixed: number; variable: number } | undefined;
+  if (p.kind === "monthly") {
+    const fv = fixedVariableSplit({ txns, currency: u.baseCurrency, from: p.from, to: p.to, today });
+    fixedVariable = { fixed: fv.fixed.total, variable: fv.variable.total };
+  }
   const inPeriod = and(eq(alerts.userId, u.id), sql`${alerts.createdAt} >= ${p.from}::date`, sql`${alerts.createdAt} < ${p.to}::date + 1`);
   const [subs, dues, counted, rulesOwed] = await Promise.all([
     db.select({ merchant: alerts.merchant, amount: alerts.amount }).from(alerts).where(and(inPeriod, eq(alerts.kind, "new_subscription"))).limit(5),
@@ -200,6 +226,7 @@ async function sendOneDigest(u: { id: string; email: string; displayName: string
         .map((d) => ({ label: d.label, dueDate: d.dueDate!, amount: d.minimumDue ?? d.statementBalance })),
       alertCount: counted[0]?.n ?? 0,
       rulesOwed,
+      fixedVariable,
     },
     { app: `${env.WEB_ORIGIN}/dashboard`, settings: `${env.WEB_ORIGIN}/settings`, goals: `${env.WEB_ORIGIN}/goals` },
   );

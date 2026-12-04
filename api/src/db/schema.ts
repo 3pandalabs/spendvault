@@ -77,6 +77,9 @@ export const users = pgTable("users", {
   weatherLat: numeric("weather_lat", { precision: 5, scale: 2 }),
   weatherLon: numeric("weather_lon", { precision: 6, scale: 2 }),
   weatherPlace: text("weather_place"),
+  // 0017: budget month start (lib/insights/period.ts): calendar | day (month_start_day 1..28) | payday.
+  monthStartKind: text("month_start_kind").notNull().default("calendar"),
+  monthStartDay: smallint("month_start_day"),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
@@ -279,6 +282,9 @@ export const ALERT_KINDS = [
   "statement_ready",
   // A card's annual fee was charged about a year ago and is likely due again soon.
   "annual_fee_due",
+  // 0017: a subscription's price rose ≥ max(1 unit, 5%); a recurring merchant charged the same amount twice.
+  "subscription_price_up",
+  "duplicate_charge",
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 

@@ -29,6 +29,7 @@ const OTHER_KIND_LABEL: Record<string, string> = {
   spend_less: "Spend less than usual",
   cancelled_subscription: "A cancelled subscription",
   refund: "Refunds and cashback",
+  challenge_365: "1-cent-a-day challenge",
 };
 
 function describeRule(r: SavingRule, cur: string): string {

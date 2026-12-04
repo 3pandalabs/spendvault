@@ -11,12 +11,14 @@ import { keyedLimiter } from "../lib/clientKey.js";
 import { invalid, notFound } from "../lib/errors.js";
 import { acceptInvite, cancelInvite, createInvite, householdEnabled, householdView, leaveHousehold, previewInvite } from "../lib/household/db.js";
 import { addMemberContribution, householdGoals } from "../lib/household/goals.js";
-import { budgetLines, MAX_ROLLOVER_MONTHS, nextRollover, overallBudgetLine, suggestBudgets, totalSpend } from "../lib/insights/budgets.js";
-import { loadBudgets, loadNetWorthInputs, loadTxns, monthlyRolloverOf, netWorthItemView } from "../lib/insights/load.js";
+import { budgetLines, MAX_ROLLOVER_MONTHS, nextRollover, overallBudgetLine, suggestBudgets, suggestTargets, totalSpend } from "../lib/insights/budgets.js";
+import { loadBudgets, loadNetWorthInputs, loadPeriodInfo, loadTxns, monthlyRolloverOf, netWorthItemView } from "../lib/insights/load.js";
 import { computeNetWorth } from "../lib/insights/networth.js";
 import { computeSubscriptions } from "../lib/insights/subscriptions.js";
+import { fixedVariableSplit } from "../lib/insights/fixedVariable.js";
 import { recomputeAlertsForUser } from "../lib/insights/sweep.js";
-import { addDays, addMonths, monthEnd, monthOf, monthStart, round2 } from "../lib/insights/util.js";
+import { addDays, addMonths, round2 } from "../lib/insights/util.js";
+import { periodBounds, periodKeyOf, periodOfKey, shiftDate, shiftTxns } from "../lib/insights/period.js";
 import { todayFor } from "../lib/userTime.js";
 import { planOf, requirePlus } from "../lib/billing/entitlements.js";
 import { hasFeature, limitsFor, plusRequired } from "../lib/plan.js";
@@ -36,12 +38,24 @@ async function userBasics(userId: string) {
       budgetRolloverUnspent: users.budgetRolloverUnspent,
       budgetRolloverOverspend: users.budgetRolloverOverspend,
       budgetRolloverSince: users.budgetRolloverSince,
+      monthStartKind: users.monthStartKind,
+      monthStartDay: users.monthStartDay,
     })
     .from(users)
     .where(and(eq(users.id, userId), isNull(users.deletedAt)))
     .limit(1);
   if (!u) throw notFound();
-  return { currency: u.baseCurrency, monthlyBudget: toNum(u.monthlyBudget), today: todayFor(u), monthlyRollover: monthlyRolloverOf(u) };
+  const today = todayFor(u);
+  // 0017 budget month (period.ts): `currentMonth` is the current PERIOD key.
+  const info = await loadPeriodInfo(userId, u.baseCurrency, today, u);
+  return {
+    currency: u.baseCurrency,
+    monthlyBudget: toNum(u.monthlyBudget),
+    today,
+    monthlyRollover: monthlyRolloverOf(u),
+    info,
+    currentMonth: periodKeyOf(today, info.startDay),
+  };
 }
 
 /** Budget changes may cross a line right now: refresh alerts in the background. */
@@ -61,14 +75,16 @@ export async function planningRoutes(fastify: FastifyInstance) {
 
   // ---------------------------------------------------------------- budgets
 
-  async function budgetsView(userId: string, month: string) {
-    const { currency, monthlyBudget, today, monthlyRollover } = await userBasics(userId);
-    const cur = monthOf(today);
+  async function budgetsView(userId: string, month?: string) {
+    const { currency, monthlyBudget, today, monthlyRollover, info, currentMonth: cur } = await userBasics(userId);
+    month ??= cur;
+    const sd = info.startDay;
     const [lo, hi] = month < cur ? [month, cur] : [cur, month];
     // The month shown plus the 3 complete months before today (suggestions),
     // and up to MAX_ROLLOVER_MONTHS before the month shown (rollover).
-    const from = monthStart(addMonths(lo, -Math.max(4, MAX_ROLLOVER_MONTHS)));
-    const [rows, txns] = await Promise.all([loadBudgets(userId), loadTxns(userId, currency, from, monthEnd(hi))]);
+    // 0017: month keys are period keys; rows are shifted (period.ts).
+    const from = periodBounds(addMonths(lo, -Math.max(4, MAX_ROLLOVER_MONTHS)), sd).start;
+    const [rows, txns] = await Promise.all([loadBudgets(userId), loadTxns(userId, currency, from, periodBounds(hi, sd).end).then((r) => shiftTxns(r, sd))]);
     const items = budgetLines(txns, currency, month, rows);
     const overallLine = overallBudgetLine(txns, currency, month, monthlyBudget, monthlyRollover);
     const spent = totalSpend(txns, currency, month);
@@ -76,6 +92,7 @@ export async function planningRoutes(fastify: FastifyInstance) {
     return {
       month,
       currency,
+      period: periodOfKey(month, info),
       monthlyBudget,
       totals: { budgeted, spent, spentInBudgeted: round2(items.reduce((s, l) => s + l.spent, 0)) },
       items,
@@ -87,14 +104,40 @@ export async function planningRoutes(fastify: FastifyInstance) {
         rollover: monthlyRollover,
       },
       currentMonth: cur,
-      suggestions: suggestBudgets({ txns, currency, today, existing: new Set(rows.map((r) => r.category)) }),
+      suggestions: suggestBudgets({ txns, currency, today: shiftDate(today, sd), existing: new Set(rows.map((r) => r.category)) }),
     };
   }
 
   app.get(
     "/budgets",
     { preHandler: requireAuth, schema: { querystring: z.object({ month: z.string().regex(MONTH).optional() }) } },
-    async (req) => budgetsView(req.userId!, req.query.month ?? monthOf((await userBasics(req.userId!)).today)),
+    async (req) => budgetsView(req.userId!, req.query.month),
+  );
+
+  // 0017: median-of-3-months targets for every spend category; nothing is saved.
+  app.get("/budgets/suggestions", { preHandler: requireAuth }, async (req) => {
+    const userId = req.userId!;
+    const { currency, today, info, currentMonth } = await userBasics(userId);
+    const sd = info.startDay;
+    const txns = await loadTxns(userId, currency, periodBounds(addMonths(currentMonth, -3), sd).start, periodBounds(addMonths(currentMonth, -1), sd).end);
+    const { months, items } = suggestTargets({ txns: shiftTxns(txns, sd), currency, today: shiftDate(today, sd) });
+    return { month: currentMonth, currency, months, items };
+  });
+
+  // ---------------------------------------------------------------- reports (0017)
+
+  app.get(
+    "/reports/fixed-variable",
+    { preHandler: requireAuth, schema: { querystring: z.object({ month: z.string().regex(MONTH).optional() }) } },
+    async (req) => {
+      const userId = req.userId!;
+      const { currency, today, info, currentMonth } = await userBasics(userId);
+      const month = req.query.month ?? currentMonth;
+      const period = periodOfKey(month, info);
+      // 400 days up to the period's end: enough history for recurring detection.
+      const txns = await loadTxns(userId, currency, addDays(period.end, -400), period.end);
+      return { month, currency, period, ...fixedVariableSplit({ txns, currency, from: period.start, to: period.end, today }) };
+    },
   );
 
   app.put(
@@ -115,7 +158,7 @@ export async function planningRoutes(fastify: FastifyInstance) {
         .values({ userId: req.userId!, category: cat, amount: toDbAmount(req.body.amount) })
         .onConflictDoUpdate({ target: [budgets.userId, budgets.category], set: { amount: toDbAmount(req.body.amount), updatedAt: new Date() } });
       refreshAlerts(req.userId!, (o, m) => req.log.warn(o, m));
-      return budgetsView(req.userId!, monthOf((await userBasics(req.userId!)).today));
+      return budgetsView(req.userId!);
     },
   );
 
@@ -140,29 +183,29 @@ export async function planningRoutes(fastify: FastifyInstance) {
     { preHandler: requireAuth, schema: { params: z.object({ category: z.string().max(40) }), body: rolloverBody } },
     async (req) => {
       const userId = req.userId!;
-      const { today } = await userBasics(userId);
+      const { currentMonth } = await userBasics(userId);
       const [b] = await db.select().from(budgets).where(and(eq(budgets.userId, userId), eq(budgets.category, req.params.category))).limit(1);
       if (!b) throw notFound();
-      const next = nextRollover({ unspent: b.rolloverUnspent, overspend: b.rolloverOverspend, since: b.rolloverSince }, req.body, monthOf(today));
+      const next = nextRollover({ unspent: b.rolloverUnspent, overspend: b.rolloverOverspend, since: b.rolloverSince }, req.body, currentMonth);
       await db
         .update(budgets)
         .set({ rolloverUnspent: next.unspent, rolloverOverspend: next.overspend, rolloverSince: next.since, updatedAt: new Date() })
         .where(eq(budgets.id, b.id));
       refreshAlerts(userId, (o, m) => req.log.warn(o, m));
-      return budgetsView(userId, monthOf(today));
+      return budgetsView(userId);
     },
   );
 
   app.put("/budgets-total/rollover", { preHandler: requireAuth, schema: { body: rolloverBody } }, async (req) => {
     const userId = req.userId!;
-    const { today, monthlyRollover } = await userBasics(userId);
-    const next = nextRollover(monthlyRollover, req.body, monthOf(today));
+    const { currentMonth, monthlyRollover } = await userBasics(userId);
+    const next = nextRollover(monthlyRollover, req.body, currentMonth);
     await db
       .update(users)
       .set({ budgetRolloverUnspent: next.unspent, budgetRolloverOverspend: next.overspend, budgetRolloverSince: next.since })
       .where(eq(users.id, userId));
     refreshAlerts(userId, (o, m) => req.log.warn(o, m));
-    return budgetsView(userId, monthOf(today));
+    return budgetsView(userId);
   });
 
   // Overall monthly budget (also settable via PATCH /me).
@@ -176,7 +219,7 @@ export async function planningRoutes(fastify: FastifyInstance) {
         .set({ monthlyBudget: amt === null || amt === 0 ? null : toDbAmount(amt) })
         .where(eq(users.id, req.userId!));
       refreshAlerts(req.userId!, (o, m) => req.log.warn(o, m));
-      return budgetsView(req.userId!, monthOf((await userBasics(req.userId!)).today));
+      return budgetsView(req.userId!);
     },
   );
 

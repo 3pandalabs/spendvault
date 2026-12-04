@@ -9,10 +9,10 @@ import { PlusRequiredNote } from "@/components/plus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { deleteBudget, errorMessage, getBudgets, isPlusRequired, listCategories, setBudget, setBudgetRollover, setMonthlyBudget, setMonthlyRollover } from "@/lib/api";
-import { fmtMonth, money } from "@/lib/format";
+import { deleteBudget, errorMessage, getBudgets, getBudgetTargets, isPlusRequired, listCategories, setBudget, setBudgetRollover, setMonthlyBudget, setMonthlyRollover } from "@/lib/api";
+import { fmtMonth, fmtPeriod, money } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
-import type { BudgetLine, Budgets, Rollover } from "@/lib/types";
+import type { BudgetLine, Budgets, BudgetTargets, Rollover } from "@/lib/types";
 
 export default function BudgetsPage() {
   const budgets = useAsync(() => getBudgets(), "budgets");
@@ -66,7 +66,7 @@ function Body({ b, onChange }: { b: Budgets; onChange: (b: Budgets) => void }) {
     <div className="space-y-4">
       <section className="spa-tile spa-glow spa-in rounded-2xl p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3">
-          <Eyebrow>{fmtMonth(b.month)}</Eyebrow>
+          <Eyebrow>{fmtPeriod(b.month, b.period?.startDay)}</Eyebrow>
           <InfoTip label="How budgets work">
             Spending counts the same way as on Overview: card and bank charges in each category this month, with refunds netted off. Payments to your
             card, transfers and income never count. You get an alert when a category goes over.
@@ -178,12 +178,124 @@ function Body({ b, onChange }: { b: Budgets; onChange: (b: Budgets) => void }) {
         </Panel>
       ) : null}
 
+      <SuggestTargets
+        currency={cur}
+        busy={busy}
+        onSave={(cat, v) => act(`target-${cat}`, () => setBudget(cat, v))}
+        onSaveAll={(rows) =>
+          act("targets-all", async () => {
+            let last: Budgets | undefined;
+            for (const [cat, v] of rows) last = await setBudget(cat, v);
+            return last;
+          })
+        }
+      />
+
       <AddBudget currency={cur} existing={b.items.map((l) => l.category)} busy={busy === "add"} onAdd={(cat, v) => act("add", () => setBudget(cat, v))} />
 
       {b.items.length === 0 && b.suggestions.length === 0 ? (
         <EmptyState icon={<Wallet />} title="Set your first budget" body="Pick a category above and give it a monthly limit. Suggestions appear once you have a month or two of statements." />
       ) : null}
     </div>
+  );
+}
+
+/** 0017 "Suggest": pre-fills a target per category from the median of the last 3 full months. Nothing is saved until the user saves. */
+function SuggestTargets({
+  currency,
+  busy,
+  onSave,
+  onSaveAll,
+}: {
+  currency: string;
+  busy: string | null;
+  onSave: (category: string, amount: number) => void;
+  onSaveAll: (rows: Array<[string, number]>) => void;
+}) {
+  const [targets, setTargets] = useState<BudgetTargets | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function suggest() {
+    setLoading(true);
+    setError(null);
+    try {
+      const t = await getBudgetTargets();
+      setTargets(t);
+      setValues(Object.fromEntries(t.items.map((i) => [i.category, String(i.suggested)])));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const rows: Array<[string, number]> = [];
+  for (const i of targets?.items ?? []) {
+    const v = parseAmount(values[i.category] ?? "");
+    if (v !== null && v > 0) rows.push([i.category, v]);
+  }
+  return (
+    <Panel className="spa-in" style={delay(0.12)}>
+      <PanelTitle
+        aside={
+          <Button size="sm" variant="outline" disabled={loading || busy !== null} onClick={suggest}>
+            {loading ? <Spinner /> : <Sparkles />} Suggest
+          </Button>
+        }
+      >
+        <span className="inline-flex items-center gap-2">
+          <Sparkles className="size-4 text-amber-300" aria-hidden /> Suggested targets
+        </span>
+      </PanelTitle>
+      <ErrorText>{error}</ErrorText>
+      {!targets ? (
+        <p className="text-sm text-fg-muted">Fills in a target for every category from your typical month (the middle of your last 3 full months). You can change each one before saving.</p>
+      ) : targets.items.length === 0 ? (
+        <p className="text-sm text-fg-muted">Not enough history yet: a category needs spending in at least 2 of your last 3 full months.</p>
+      ) : (
+        <>
+          <p className="mb-2 text-sm text-fg-muted">
+            Based on your last 3 full months. Nothing is saved until you press Save.
+          </p>
+          <ul className="divide-y divide-line">
+            {targets.items.map((i) => (
+              <li key={i.category} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                <CategoryChip category={i.category} />
+                <span className="flex items-center gap-2">
+                  <Input
+                    inputMode="decimal"
+                    aria-label={`${i.label} target`}
+                    value={values[i.category] ?? ""}
+                    onChange={(e) => setValues((v) => ({ ...v, [i.category]: e.target.value }))}
+                    className="h-8 w-28"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy !== null || parseAmount(values[i.category] ?? "") === null}
+                    onClick={() => {
+                      const v = parseAmount(values[i.category] ?? "");
+                      if (v !== null) onSave(i.category, v);
+                    }}
+                  >
+                    {busy === `target-${i.category}` ? <Spinner /> : null} Save
+                  </Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {rows.length > 1 ? (
+            <div className="mt-3 flex justify-end">
+              <Button size="sm" disabled={busy !== null} onClick={() => onSaveAll(rows)}>
+                {busy === "targets-all" ? <Spinner /> : null} Save all {rows.length} ({money(rows.reduce((s, [, v]) => s + v, 0), currency)} a month)
+              </Button>
+            </div>
+          ) : null}
+        </>
+      )}
+    </Panel>
   );
 }
 

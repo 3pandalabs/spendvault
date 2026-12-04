@@ -51,6 +51,8 @@ export const ALERT_ICON: Record<AlertKind, { icon: typeof Zap; label: string; to
   trial_converted: { icon: Hourglass, label: "Trial turned paid", tone: "bg-violet-400/10 text-violet-300" },
   annual_fee_due: { icon: CalendarClock, label: "Annual fee coming", tone: "bg-rose-400/10 text-rose-300" },
   statement_ready: { icon: FileWarning, label: "Statement ready", tone: "bg-sky-400/10 text-sky-300" },
+  subscription_price_up: { icon: TrendingUp, label: "Subscription price went up", tone: "bg-orange-400/10 text-orange-300" },
+  duplicate_charge: { icon: CopyIcon, label: "Charged twice?", tone: "bg-violet-400/10 text-violet-300" },
 };
 
 export function AlertIcon({ kind, className }: { kind: AlertKind; className?: string }) {
