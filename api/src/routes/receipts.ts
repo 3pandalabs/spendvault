@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { requirePlus } from "../lib/billing/entitlements.js";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -32,6 +32,8 @@ import { MAX_TAG_LENGTH, MAX_TAGS, normalizeTags } from "../lib/txnTools.js";
 import { suggestHsaFsa } from "../lib/tax.js";
 import { returnWindow, RETURN_POLICIES } from "../lib/receipts/returns.js";
 import { priceHeadline, priceTracks } from "../lib/receipts/prices.js";
+import { COMPARE_WINDOW_DAYS, compareReceipt } from "../lib/receipts/compare.js";
+import { addDays } from "../lib/insights/util.js";
 import { num, toNum } from "../lib/money.js";
 import { todayFor } from "../lib/userTime.js";
 import { loadUserSplits, refundWatchViews, syncRefundWatches } from "../lib/toolsDb.js";
@@ -183,6 +185,63 @@ export async function receiptRoutes(fastify: FastifyInstance) {
         { limit: req.query.limit },
       );
       return { items: tracks.map((t) => ({ ...t, headline: priceHeadline(t) })) };
+    },
+  );
+
+  // "Could this be cheaper?" (ROUTES.md): the caller's own receipts only, last 90 days, same currency, no duplicates.
+  app.get(
+    "/receipts/:id/compare",
+    { preHandler: [requireAuth, requirePlus("price_tracker")], schema: { params: idParam } },
+    async (req, reply) => {
+      const userId = req.userId!;
+      const [r] = await db.select().from(receipts).where(and(eq(receipts.id, req.params.id), eq(receipts.userId, userId))).limit(1);
+      if (!r) return reply.code(404).send(notFound);
+      const today = await userToday(userId);
+      const from = addDays(today, -COMPARE_WINDOW_DAYS);
+      const [own, hist] = await Promise.all([
+        db.select().from(receiptItems).where(and(eq(receiptItems.receiptId, r.id), eq(receiptItems.userId, userId))).orderBy(asc(receiptItems.position)),
+        r.duplicateOf
+          ? Promise.resolve([])
+          : db
+              .select({ i: receiptItems, merchant: receipts.merchant, purchasedOn: receipts.purchasedOn, currency: receipts.currency })
+              .from(receiptItems)
+              .innerJoin(receipts, eq(receipts.id, receiptItems.receiptId))
+              .where(
+                and(
+                  eq(receiptItems.userId, userId),
+                  eq(receipts.userId, userId),
+                  isNull(receipts.duplicateOf),
+                  inArray(receipts.status, ["extracted", "manual"]),
+                  eq(receipts.currency, r.currency),
+                  isNotNull(receipts.merchant),
+                  sql`${receipts.id} <> ${r.id}::uuid`,
+                  sql`${receipts.purchasedOn} BETWEEN ${from}::date AND ${today}::date`,
+                  sql`${receiptItems.lineTotal} > 0`,
+                ),
+              )
+              .limit(10_000),
+      ]);
+      const line = (i: typeof receiptItems.$inferSelect) => ({
+        itemId: i.id,
+        name: i.name,
+        quantity: i.quantity === null ? null : Number(i.quantity),
+        lineTotal: num(i.lineTotal),
+        canonicalName: i.canonicalName,
+        sizeValue: i.sizeValue === null ? null : Number(i.sizeValue),
+        sizeUnit: i.sizeUnit,
+      });
+      const res = compareReceipt({
+        receipt: { id: r.id, merchant: r.merchant, currency: r.currency, duplicate: Boolean(r.duplicateOf), items: own.map(line) },
+        history: hist.map((h) => ({ ...line(h.i), receiptId: h.i.receiptId, merchant: h.merchant, purchasedOn: h.purchasedOn, currency: h.currency })),
+        today,
+      });
+      return {
+        receiptId: r.id,
+        currency: r.currency,
+        store: r.merchant,
+        ...res,
+        note: "Estimates from your own receipts in the last 90 days. Prices change, and sizes or brands may differ.",
+      };
     },
   );
 

@@ -6,6 +6,7 @@ import { z } from "zod";
 import { CATEGORY_KEYS, type Category } from "../categories.js";
 import { toolInput, toolRequest, type LlmClient, type LlmImage } from "../ingest/llm.js";
 import { round2 } from "../money.js";
+import { SIZE_UNITS, isSizeUnit, type SizeUnit } from "./itemKey.js";
 
 export type ReceiptItemParsed = {
   name: string;
@@ -13,6 +14,10 @@ export type ReceiptItemParsed = {
   unitPrice: number | null;
   lineTotal: number; // may be negative for a discount line
   category: Category | null;
+  // 0019 (only when the model gave them): generic product name + size of ONE unit, for price comparison.
+  canonicalName?: string;
+  sizeValue?: number;
+  sizeUnit?: SizeUnit;
 };
 
 export type ReceiptExtraction = {
@@ -57,6 +62,13 @@ const RECEIPT_TOOL = {
             unitPrice: { type: ["number", "null"] },
             lineTotal: { type: "number", description: "Amount for this line; negative for a discount line" },
             category: { type: "string", enum: CATEGORY_KEYS, description: "Spending category of THIS item (a kettle at a grocery store is 'shopping')" },
+            canonicalName: {
+              type: ["string", "null"],
+              description:
+                "Generic product name, lowercase, abbreviations expanded, no size, no store codes, e.g. 'ORG BNNA 2LB' → 'bananas, organic', 'GV WHL MLK GAL' → 'milk, whole, great value'. Keep words that change the product (organic, whole, 2%, brand). null when you can't tell what the product is.",
+            },
+            sizeValue: { type: ["number", "null"], description: "Size of ONE unit as printed (2 for a 2 lb bag, 12 for a dozen eggs). For items sold by weight where quantity is the weight, use 1. null if no size is printed." },
+            sizeUnit: { type: ["string", "null"], enum: [...SIZE_UNITS, null], description: "Unit of sizeValue: g, kg, oz (weight), lb, fl_oz, ml, l, gal, ct (count). null if no size." },
           },
           required: ["name", "lineTotal", "category"],
         },
@@ -72,6 +84,7 @@ Rules:
 - Do NOT record tax, subtotal, total, round-off, tip, delivery or packing fees as items unless they are charged as a separate line the customer paid for (delivery/packing fees ARE items).
 - total is the final amount paid. If a field is not printed, use null. Never guess numbers you cannot read.
 - merchant is the business name printed at the top of the receipt, copied as printed (fix only obvious OCR noise). Never guess or combine it with other names on the receipt.
+- canonicalName/sizeValue/sizeUnit describe the product so the same item can be recognised at another store. Never invent a size that isn't printed; use null when unsure.
 - If the document is not a purchase receipt (bank statement, transaction alert, advertisement), set isReceipt false and leave the rest empty.`;
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -83,6 +96,9 @@ const itemSchema = z.object({
   unitPrice: z.number().finite().nullable().optional(),
   lineTotal: z.number().finite().refine((n) => n !== 0, "zero line"),
   category: z.string().optional().nullable(),
+  canonicalName: z.string().trim().max(120).nullable().optional().catch(null),
+  sizeValue: z.number().finite().positive().max(100_000).nullable().optional().catch(null),
+  sizeUnit: z.string().nullable().optional().catch(null),
 });
 
 const receiptSchema = z.object({
@@ -106,6 +122,18 @@ export function itemsReconcile(items: Array<{ lineTotal: number }>, tax: number 
   return Math.abs(sum - total) <= tol || (tax !== null && Math.abs(sum + tax - total) <= tol);
 }
 
+function itemKeyFields(d: { canonicalName?: string | null; sizeValue?: number | null; sizeUnit?: string | null }): Partial<ReceiptItemParsed> {
+  const out: Partial<ReceiptItemParsed> = {};
+  const c = d.canonicalName?.toLowerCase().replace(/\s+/g, " ").trim();
+  if (c) out.canonicalName = c;
+  // A size needs both halves and a known unit; otherwise neither is kept.
+  if (d.sizeValue && isSizeUnit(d.sizeUnit)) {
+    out.sizeValue = Math.round(d.sizeValue * 1000) / 1000;
+    out.sizeUnit = d.sizeUnit;
+  }
+  return out;
+}
+
 /** Validate one record_receipt tool input. Drops bad item rows; rejects a malformed envelope. */
 export function validateReceiptInput(input: unknown, fallbackCurrency = "USD"): ReceiptExtraction {
   const parsed = receiptSchema.safeParse(input);
@@ -124,6 +152,7 @@ export function validateReceiptInput(input: unknown, fallbackCurrency = "USD"): 
       unitPrice: r.data.unitPrice === null || r.data.unitPrice === undefined ? null : round2(r.data.unitPrice),
       lineTotal: round2(r.data.lineTotal),
       category: cat,
+      ...itemKeyFields(r.data),
     });
   }
   const total = d.total !== null && d.total !== undefined && d.total > 0 ? round2(d.total) : null;

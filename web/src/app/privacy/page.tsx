@@ -93,8 +93,10 @@ export default function PrivacyPage() {
         <p>
           Receipt photos, invoice or e-bill PDFs, and order or payment confirmation emails you send us (by camera, upload, share, WhatsApp or
           forwarding). We store the original encrypted, as described in section 7. From each receipt we extract the shop name, purchase date,
-          total, tax, currency and its line items (item name, quantity, price and a category for each item, which you can change), and we
-          record which of your transactions it matches. If you type a receipt&apos;s details in yourself, we store what you enter.
+          total, tax, currency and its line items (item name, quantity, price and a category for each item, which you can change, plus a
+          generic product name and package size used to recognise the same item on your other receipts), and we record which of your
+          transactions it matches. Price comparisons (&quot;Could this be cheaper?&quot;) use only your own receipts; no other user&apos;s
+          prices and no outside price data. If you type a receipt&apos;s details in yourself, we store what you enter.
         </p>
         <H3>Extracted transactions</H3>
         <p>

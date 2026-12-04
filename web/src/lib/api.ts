@@ -33,6 +33,7 @@ import type {
   SavingRuleInput,
   SavingRules,
   PriceTrack,
+  ReceiptCompare,
   RefundWatch,
   ReturnsOverview,
   SplitPart,
@@ -386,6 +387,8 @@ export const updateReceiptItem = (id: string, itemId: string, category: string) 
 export const setReceiptItemTags = (id: string, itemId: string, tags: string[]) =>
   call<ReceiptDetail>(`/receipts/${enc(id)}/items/${enc(itemId)}`, { method: "PATCH", body: { tags } });
 export const getPriceTracks = (p: { q?: string; limit?: number } = {}) => call<{ items: PriceTrack[] }>(`/receipts/prices${qs(p)}`);
+/** "Could this be cheaper?" from the user's own receipts (Plus, same gate as the price tracker). */
+export const getReceiptCompare = (id: string) => call<ReceiptCompare>(`/receipts/${enc(id)}/compare`);
 export const getReturns = () => call<ReturnsOverview>("/receipts/returns");
 export const receiptCandidates = (id: string) => call<{ items: Array<Transaction & { score: number }> }>(`/receipts/${enc(id)}/candidates`);
 export const linkReceipt = (id: string, transactionId: string) =>

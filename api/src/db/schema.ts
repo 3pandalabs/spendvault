@@ -376,6 +376,10 @@ export const receiptItems = pgTable(
     category: text("category").notNull(),
     categoryLocked: boolean("category_locked").notNull().default(false),
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    // 0019: generic product name + size of ONE unit from the AI read (lib/receipts/itemKey.ts); null on older rows.
+    canonicalName: text("canonical_name"),
+    sizeValue: numeric("size_value", { precision: 12, scale: 3 }),
+    sizeUnit: text("size_unit"),
     createdAt: createdAt(),
   },
   (t) => [index("receipt_items_receipt").on(t.receiptId, t.position)],
