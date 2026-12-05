@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   amountTolerance,
+  linkStillFits,
   looseScore,
   matchWindow,
   merchantSimilarity,
@@ -90,5 +91,63 @@ describe("matching", () => {
     const close = c({ postedOn: "2026-11-12", amount: 4200, merchant: "DMart" });
     const off = c({ postedOn: "2026-11-19", amount: 3900, merchant: "Uber" });
     expect(looseScore(receipt, close)).toBeGreaterThan(looseScore(receipt, off));
+  });
+});
+
+describe("pending bank charges (0012) as candidates", () => {
+  const usd = (p: Partial<MatchCandidate> & { postedOn: string; amount: number }) => c({ currency: "USD", ...p });
+
+  it("production case 2026-12-04: $21.30 receipt dated 12-03 matches the single pending charge dated 12-04 despite different merchant names", () => {
+    const r: MatchReceipt = { total: 21.3, purchasedOn: "2026-12-03", receivedOn: "2026-12-03", merchant: "Cafe Curry", currency: "USD" };
+    const pending = usd({ postedOn: "2026-12-04", amount: 21.3, merchant: "Grocery Square", descriptionRaw: "GROCERY SQUARE", pending: true });
+    expect(pickMatch(r, [pending])).toMatchObject({ id: pending.id, pending: true, amountDiff: 0, dayDiff: 1 });
+  });
+
+  it("a pending charge matches on a merchant signal", () => {
+    const r: MatchReceipt = { total: 40, purchasedOn: "2026-12-03", receivedOn: "2026-12-03", merchant: "Bistro Nine", currency: "USD" };
+    const pending = usd({ postedOn: "2026-12-03", amount: 40, merchant: "Bistro Nine", descriptionRaw: "BISTRO NINE NYC", pending: true });
+    const other = usd({ postedOn: "2026-12-03", amount: 40, merchant: "Uber", descriptionRaw: "UBER TRIP" });
+    expect(pickMatch(r, [other, pending])?.id).toBe(pending.id);
+  });
+
+  it("equal score: the posted candidate wins, and its pending twin is not a rival", () => {
+    const r: MatchReceipt = { total: 21.3, purchasedOn: "2026-12-03", receivedOn: "2026-12-03", merchant: "Cafe Curry", currency: "USD" };
+    const pending = usd({ id: "00000000-0000-4000-8000-0000000000a1", postedOn: "2026-12-03", amount: 21.3, merchant: "Cafe Curry", descriptionRaw: "CAFE CURRY", pending: true });
+    const posted = usd({ id: "00000000-0000-4000-8000-0000000000b2", postedOn: "2026-12-03", amount: 21.3, merchant: "Cafe Curry", descriptionRaw: "CAFE CURRY", pending: false });
+    const ranked = rankCandidates(r, [pending, posted]);
+    expect(ranked[0].score).toBe(ranked[1].score);
+    expect(ranked.map((x) => x.id)).toEqual([posted.id, pending.id]); // posted first although its id sorts later
+    expect(pickMatch(r, [pending, posted])?.id).toBe(posted.id);
+    // No merchant signal: one posted candidate plus a pending one still links the posted one.
+    expect(pickMatch({ ...r, merchant: null }, [pending, posted])?.id).toBe(posted.id);
+    // Two posted look-alikes stay ambiguous, as before.
+    const posted2 = usd({ postedOn: "2026-12-03", amount: 21.3, merchant: "Cafe Curry", descriptionRaw: "CAFE CURRY" });
+    expect(pickMatch(r, [posted, posted2])).toBeNull();
+  });
+
+  it("a pending candidate with a strictly better score still wins over a posted one", () => {
+    const r: MatchReceipt = { total: 21.3, purchasedOn: "2026-12-03", receivedOn: "2026-12-03", merchant: "Cafe Curry", currency: "USD" };
+    const pending = usd({ postedOn: "2026-12-03", amount: 21.3, merchant: "Cafe Curry", descriptionRaw: "CAFE CURRY", pending: true });
+    const posted = usd({ postedOn: "2026-12-06", amount: 21.3, merchant: "Uber", descriptionRaw: "UBER" });
+    expect(pickMatch(r, [posted, pending])?.id).toBe(pending.id);
+  });
+});
+
+describe("linkStillFits (auto link after the charge changed)", () => {
+  const r = { total: 40, purchasedOn: "2026-12-03", receivedOn: "2026-12-03", currency: "USD" };
+  const t = (amount: number, postedOn = "2026-12-04") => ({ amount, postedOn, currency: "USD", direction: "debit" });
+  it("keeps the link for a tip of up to 30% and small round-offs", () => {
+    expect(linkStillFits(r, t(40))).toBe(true);
+    expect(linkStillFits(r, t(48))).toBe(true); // 20% tip
+    expect(linkStillFits(r, t(52))).toBe(true); // 30%
+    expect(linkStillFits(r, t(39))).toBe(true); // within the $1 tolerance
+  });
+  it("drops it when the amount moved beyond a tip or down, the date drifted far, or direction/currency changed", () => {
+    expect(linkStillFits(r, t(52.01))).toBe(false);
+    expect(linkStillFits(r, t(30))).toBe(false);
+    expect(linkStillFits(r, t(40, "2026-12-10"))).toBe(true); // window +3, drift +4
+    expect(linkStillFits(r, t(40, "2026-12-11"))).toBe(false);
+    expect(linkStillFits(r, { ...t(40), direction: "credit" })).toBe(false);
+    expect(linkStillFits(r, { ...t(40), currency: "INR" })).toBe(false);
   });
 });

@@ -10,6 +10,7 @@ import { DuplicateBanner, ItemStrip, ReceiptBadges, ReceiptImage, ReceiptItemsTa
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { RefundBox } from "@/components/tools";
+import { PendingPill } from "@/components/app-ui";
 import { CheaperCard } from "@/components/receipt-compare";
 import { Input } from "@/components/ui/input";
 import {
@@ -189,7 +190,10 @@ function MatchPanel({ r, onChange }: { r: ReceiptDetail; onChange: (r: ReceiptDe
       <div className="space-y-3">
         <Link href={`/transactions/detail?id=${t.id}`} className="block rounded-xl border border-emerald-400/20 bg-emerald-400/[0.05] p-3 hover:bg-emerald-400/10">
           <div className="flex items-start justify-between gap-2">
-            <p className="min-w-0 truncate text-sm font-medium">{t.merchant}</p>
+            <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+              <span className="truncate">{t.merchant}</span>
+              {t.pending ? <PendingPill /> : null}
+            </p>
             <span className="text-sm font-medium tabular">{moneyExact(t.amount, t.currency)}</span>
           </div>
           <p className="mt-0.5 truncate text-xs text-fg-muted">
@@ -198,6 +202,7 @@ function MatchPanel({ r, onChange }: { r: ReceiptDetail; onChange: (r: ReceiptDe
           <div className="mt-1">
             <CategoryChip category={t.category} className="text-xs" />
           </div>
+          {t.pending ? <p className="mt-1 text-xs text-fg-muted">Still pending at your bank: the amount may change when it posts (a tip, for example).</p> : null}
         </Link>
         <div className="flex flex-wrap gap-2">
           {r.matchStatus === "auto" ? (
@@ -250,7 +255,10 @@ function Candidates({ r, onChange }: { r: ReceiptDetail; onChange: (r: ReceiptDe
         {cands.data.items.map((t) => (
           <li key={t.id} className="flex items-center gap-3 px-3 py-2">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm">{t.merchant}</p>
+              <p className="flex min-w-0 items-center gap-1.5 text-sm">
+                <span className="truncate">{t.merchant}</span>
+                {t.pending ? <PendingPill /> : null}
+              </p>
               <p className="text-xs text-fg-muted">
                 {fmtDate(t.postedOn)} · {moneyExact(t.amount, t.currency)}
               </p>
