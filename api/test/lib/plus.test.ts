@@ -26,7 +26,7 @@ describe("plan: the free / Plus split", () => {
 
   it("billing on: free users get the core, Plus users everything", () => {
     expect(effectivePlan(free, true, NOW)).toBe("free");
-    expect(featureMap("free")).toEqual({ ask: false, household: false, digests: false, unlimited_budgets: false, unlimited_goals: false, tax_export: false, price_tracker: false, business: false, deals: true, bank_sync: false });
+    expect(featureMap("free")).toEqual({ ask: false, household: false, digests: false, unlimited_budgets: false, unlimited_goals: false, tax_export: false, price_tracker: false, business: false, deals: true, bank_sync: false, card_rewards_history: false });
     expect(Object.values(featureMap("plus")).every(Boolean)).toBe(true);
     expect(limitsFor("free")).toEqual(FREE_LIMITS);
     expect(limitsFor("plus").budgets).toBeNull();

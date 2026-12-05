@@ -47,7 +47,7 @@ const MAIN: NavItem[] = [
   { href: "/transactions", label: "Transactions", icon: ListOrdered },
   { href: "/receipts", label: "Receipts", icon: ReceiptText },
   { href: "/documents", label: "Inbox", icon: Inbox, also: ["/share"] },
-  { href: "/alerts", label: "Insights", icon: TrendingUp, also: ["/savings", "/subscriptions", "/budgets", "/goals", "/my-calculators", "/deals"] },
+  { href: "/alerts", label: "Insights", icon: TrendingUp, also: ["/savings", "/cards", "/subscriptions", "/budgets", "/goals", "/my-calculators", "/deals"] },
   { href: "/net-worth", label: "Net worth", icon: Landmark },
 ];
 const ACCOUNT: NavItem[] = [

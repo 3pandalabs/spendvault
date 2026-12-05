@@ -26,7 +26,11 @@ import type {
   AskTurn,
   AskUsage,
   Budgets,
+  CardCatalog,
   CardDue,
+  CardRewards,
+  RewardProfile,
+  RewardProfileInput,
   CategoryInfo,
   CategoryRule,
   Goal,
@@ -487,6 +491,10 @@ export async function downloadAuthed(path: string, filename: string, client?: st
 // ---- cards / refunds / goals / ask ----
 
 export const getCards = () => call<{ items: CardDue[] }>("/cards");
+export const getCardCatalog = () => call<CardCatalog>("/cards/catalog");
+export const getCardRewards = () => call<CardRewards>("/cards/rewards");
+export const putCardRewards = (accountId: string, body: RewardProfileInput) => call<RewardProfile>(`/cards/${enc(accountId)}/rewards`, { method: "PUT", body });
+export const deleteCardRewards = (accountId: string) => call<void>(`/cards/${enc(accountId)}/rewards`, { method: "DELETE" });
 export const listRefunds = () => call<{ items: RefundWatch[] }>("/refunds");
 export const markReturned = (b: { transactionId?: string; receiptId?: string; returnedOn?: string; amount?: number }) =>
   call<RefundWatch>("/refunds", { method: "POST", body: b });

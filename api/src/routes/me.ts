@@ -8,7 +8,7 @@ import { z } from "zod";
 import { markUserDeleted, requireAuth } from "../auth/plugin.js";
 import { verifySecret } from "../auth/password.js";
 import { db } from "../db/index.js";
-import { accounts, alerts, calculatorScenarios, categoryRules, detectedMoveDecisions, documents, forwardingConfirmations, goalContributions, receiptItems, receipts, refundWatches, savingRuleLogs, savingRules, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
+import { accounts, alerts, calculatorScenarios, cardRewardProfiles, categoryRules, detectedMoveDecisions, documents, forwardingConfirmations, goalContributions, receiptItems, receipts, refundWatches, savingRuleLogs, savingRules, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
 import { isValidTimeZone, todayFor } from "../lib/userTime.js";
 import { loadPeriodInfo } from "../lib/insights/load.js";
 import { MAX_START_DAY, monthStartOf } from "../lib/insights/period.js";
@@ -313,9 +313,10 @@ export async function meRoutes(fastify: FastifyInstance) {
         db.select().from(savingRules).where(eq(savingRules.userId, userId)),
         db.select().from(savingRuleLogs).where(eq(savingRuleLogs.userId, userId)),
         db.select().from(detectedMoveDecisions).where(eq(detectedMoveDecisions.userId, userId)),
+        db.select().from(cardRewardProfiles).where(eq(cardRewardProfiles.userId, userId)),
       ]),
     ]);
-    const [splitRows, watchRows, goalRows, contribRows, ruleRows, scenarioRows, savingRuleRows, habitLogRows, decisionRows] = extra;
+    const [splitRows, watchRows, goalRows, contribRows, ruleRows, scenarioRows, savingRuleRows, habitLogRows, decisionRows, rewardRows] = extra;
     const itemsBy = new Map<string, (typeof itemRows)[number][]>();
     for (const i of itemRows) itemsBy.set(i.receiptId, [...(itemsBy.get(i.receiptId) ?? []), i]);
     const receiptByTxn = new Map(receiptRows.filter((x) => x.r.transactionId).map((x) => [x.r.transactionId!, x.r.id]));
@@ -352,6 +353,7 @@ export async function meRoutes(fastify: FastifyInstance) {
       detectedMoveDecisions: decisionRows.map((d) => ({ moveId: d.moveId, goalId: d.goalId, decision: d.decision, amount: num(d.amount), transactionIds: d.transactionIds, createdAt: d.createdAt.toISOString() })),
       categoryRules: ruleRows.map((r) => ({ merchant: r.merchant, category: r.category })),
       calculatorScenarios: scenarioRows.map((r) => ({ calculator: r.calculator, inputs: r.inputs, updatedAt: r.updatedAt.toISOString() })),
+      cardRewardProfiles: rewardRows.map((r) => ({ accountId: r.accountId, catalogKey: r.catalogKey, rewardUnit: r.rewardUnit, baseRate: num(r.baseRate), categoryRates: r.categoryRates, pointValueCents: num(r.pointValueCents), annualFee: toNum(r.annualFee) })),
     };
   });
 

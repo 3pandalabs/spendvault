@@ -940,3 +940,26 @@ export const pennyvaultFriends = pgTable(
   },
   (t) => [index("pennyvault_friends_inviter").on(t.inviterId), index("pennyvault_friends_friend").on(t.friendId), uniqueIndex("pennyvault_friends_token").on(t.tokenHash)],
 );
+
+// ---------------------------------------------------------------- card rewards (0025)
+
+// One reward profile per credit-card account, set only by the user (PUT /cards/:accountId/rewards).
+// catalog_key = a lib/insights/cardCatalog.ts card (rates follow the catalog; the columns are a
+// snapshot fallback) or null = custom rates. Rates are per $1 (% back, or points per $1).
+export const cardRewardProfiles = pgTable(
+  "card_reward_profiles",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+    catalogKey: text("catalog_key"),
+    rewardUnit: text("reward_unit").notNull().default("cashback"), // cashback | points
+    baseRate: numeric("base_rate", { precision: 6, scale: 2 }).notNull(),
+    categoryRates: jsonb("category_rates").$type<Record<string, number>>().notNull().default({}),
+    pointValueCents: numeric("point_value_cents", { precision: 6, scale: 2 }).notNull().default("1"),
+    annualFee: numeric("annual_fee", { precision: 10, scale: 2 }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("card_reward_profiles_account").on(t.accountId), index("card_reward_profiles_user").on(t.userId)],
+);

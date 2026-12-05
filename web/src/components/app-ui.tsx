@@ -77,6 +77,7 @@ export function Eyebrow({ children, className }: { children: React.ReactNode; cl
 export const INSIGHT_TABS = [
   { href: "/alerts", label: "Alerts" },
   { href: "/savings", label: "Savings" },
+  { href: "/cards", label: "Cards" },
   { href: "/subscriptions", label: "Subscriptions" },
   { href: "/budgets", label: "Budgets" },
   { href: "/goals", label: "Goals" },

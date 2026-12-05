@@ -80,6 +80,11 @@ function SavingsBody({ s }: { s: Savings }) {
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{t.title}</p>
                   <p className="text-sm text-fg-muted">{t.body}</p>
+                  {t.id.startsWith("card_missed:") ? (
+                    <Link href="/cards" className="text-xs text-accent-strong hover:underline">
+                      Your card rewards
+                    </Link>
+                  ) : null}
                 </div>
                 {t.monthlySaving > 0 ? (
                   <span className="shrink-0 text-right text-sm font-medium text-down tabular">
