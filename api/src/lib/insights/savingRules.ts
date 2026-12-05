@@ -457,24 +457,55 @@ export const isDiscretionary = (t: Txn) => isSpendDebit(t) && !isEssential(t.cat
  * count either. best90 = the longest such run in the last 90 days. Days in a
  * frozen week (`frozenWeeks` = Mondays) count as discretionary-free.
  */
-export function noSpendStreak(txns: readonly Txn[], currency: string, today: string, frozenWeeks: readonly string[] = []): Streak {
+export function noSpendStreak(txns: readonly Txn[], currency: string, today: string, frozenWeeks: readonly string[] = [], frozenDays: readonly string[] = []): Streak {
+  const { current, best90, through } = dailyStreakDetail(txns, currency, today, { frozenWeeks, frozenDays });
+  return { current, best90, through };
+}
+
+export type DailyStreakOpts = { frozenWeeks?: readonly string[]; frozenDays?: readonly string[]; weekendsOff?: boolean };
+/** The most recent spend day that ended a run (`previousLength` counted days before it). */
+export type DailyBreak = { day: string; previousLength: number };
+
+const isWeekend = (d: string) => {
+  const w = new Date(`${d}T00:00:00Z`).getUTCDay();
+  return w === 0 || w === 6;
+};
+
+/**
+ * 0023: `noSpendStreak` plus PennyVault options. `frozenDays` (daily repairs)
+ * count as discretionary-free like frozen weeks; `weekendsOff` skips Saturdays
+ * and Sundays (spend on them never breaks the run, and they add no days).
+ * `lastBreak` = the latest spend day that ended a run of ≥ 1 counted day.
+ */
+export function dailyStreakDetail(txns: readonly Txn[], currency: string, today: string, opts: DailyStreakOpts = {}): Streak & { lastBreak: DailyBreak | null } {
   const yesterday = addDays(today, -1);
   const windowStart = addDays(today, -STREAK_WINDOW_DAYS);
   const rows = usable(txns, currency).filter((t) => t.postedOn >= windowStart && t.postedOn <= yesterday);
-  if (!rows.length) return { current: 0, best90: 0, through: null };
-  const frozen = new Set(frozenWeeks);
+  if (!rows.length) return { current: 0, best90: 0, through: null, lastBreak: null };
+  const frozen = new Set(opts.frozenWeeks ?? []);
+  const frozenDay = new Set(opts.frozenDays ?? []);
   const first = rows.reduce((m, t) => (t.postedOn < m ? t.postedOn : m), rows[0].postedOn);
   const through = rows.reduce((m, t) => (t.postedOn > m ? t.postedOn : m), rows[0].postedOn);
-  const spendDays = new Set(rows.filter(isDiscretionary).map((t) => t.postedOn).filter((d) => !frozen.has(weekStart(d))));
+  const spendDays = new Set(
+    rows
+      .filter(isDiscretionary)
+      .map((t) => t.postedOn)
+      .filter((d) => !frozen.has(weekStart(d)) && !frozenDay.has(d)),
+  );
   let best = 0;
   let run = 0;
+  let lastBreak: DailyBreak | null = null;
   const n = daysBetween(first, through);
   for (let i = 0; i <= n; i++) {
     const d = addDays(first, i);
-    run = spendDays.has(d) ? 0 : run + 1;
+    if (opts.weekendsOff && isWeekend(d)) continue;
+    if (spendDays.has(d)) {
+      if (run > 0) lastBreak = { day: d, previousLength: run };
+      run = 0;
+    } else run += 1;
     best = Math.max(best, run);
   }
-  return { current: run, best90: best, through };
+  return { current: run, best90: best, through, lastBreak };
 }
 
 /**

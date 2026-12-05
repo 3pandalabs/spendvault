@@ -30,7 +30,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="December 3, 2026"
+      updated="December 4, 2026"
       toc={TOC}
       intro={
         <>
@@ -174,6 +174,29 @@ export default function PrivacyPage() {
           your display name and your progress as a percent (or done / not done), worked out from your own data: never amounts, merchants,
           categories, your rules or your goal&apos;s name. Leave at any time and your membership and progress are deleted from the challenge.
         </p>
+        <H3>PennyVault streaks, reminders and settings</H3>
+        <p>
+          PennyVault keeps a small settings file for you (streak type, your weekly saving bar, milestones and quests you&apos;ve unlocked,
+          points, and reminder settings). Points are just for fun: they can&apos;t be redeemed for anything. We record when you last opened
+          PennyVault so a daily reminder (only if you turn reminders and notifications on) arrives about a day after your last visit, between
+          9am and 9pm your time and never in the quiet hours you set. When a streak breaks we note when we saw it, so you can repair it within
+          48 hours by saving something.
+        </p>
+        <H3>Accountability partner (only if you invite one)</H3>
+        <p>
+          You can ask one person to cheer you on. We store their email address (and, if they accept while signed in to PennyVault with that
+          address, their account, so we can also send them a notification). We email them an invite with your display name. If they accept,
+          they hear from us only when your saving streak breaks, when you pause a saving rule (at most once a day), or when you buy something
+          on your Maybuy list before the wait you set is over. They never see amounts, balances, purchases, merchants, goal names or your
+          rules. Every email has an unsubscribe link; you can remove your partner and they can leave at any time, and the record is deleted.
+        </p>
+        <H3>Friend streaks (only if you use them)</H3>
+        <p>
+          You can invite up to five friends by email (the invite link is kept as a hash and the email has a decline link). Once a friend joins
+          with that email address, each of you sees only the other&apos;s display name and how many days in a row you both saved something
+          or logged a saving habit, worked out from your own activity: never amounts or what you saved toward. Either of you can end it at any
+          time, and the record is deleted.
+        </p>
         <H3>Budgets and net worth (only if you add them)</H3>
         <p>
           Monthly budgets you set (and whether unspent or overspent money rolls over to the next month, and from which month), and the assets
@@ -282,8 +305,9 @@ export default function PrivacyPage() {
             To send you emails you&apos;ve asked for: spending alerts and reminders (card payments due, return windows closing, missing
             refunds; you can turn these off), the weekly or monthly summary (which includes your spending totals, top categories, new
             subscriptions and upcoming card payments; turn it off in Settings), the weekly PennyVault nudge if you turn it on (what
-            your saving rules add up to that week; every email has a link to turn it off), friend-challenge invites you ask us to send,
-            password resets and service notices.
+            your saving rules add up to that week; every email has a link to turn it off), friend-challenge, friend-streak and
+            accountability-partner invites you ask us to send, the short partner updates described above (to your partner, never with
+            amounts), password resets and service notices.
           </li>
           <li>
             To send PennyVault browser notifications if you turn them on (the weekly saving-rules total and a no-spend streak reminder).

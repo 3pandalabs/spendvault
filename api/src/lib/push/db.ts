@@ -10,6 +10,8 @@ import { loadStreakState, savingRulesWeekTotal } from "../toolsDb.js";
 import { hourIn, todayFor, userTimeZone } from "../userTime.js";
 import { STREAK_PUSH_LOCAL_HOUR, streakAtRisk, streakPushPayload, weeklyPushPayload, type PushPayload } from "./copy.js";
 import { postPush } from "./transport.js";
+import { reminderDue, reminderPushPayload } from "../pennyvault/reminder.js";
+import { pennyStateSchema, stateSettings } from "../pennyvault/state.js";
 import { buildPushRequest, subscriptionGone, validVapid, type Vapid } from "./webPush.js";
 
 export const MAX_SUBSCRIPTIONS_PER_USER = 10;
@@ -96,13 +98,23 @@ export async function pushToUser(userId: string, payload: PushPayload, now: Date
 /**
  * The worker sweep's push step (hourly). Weekly total: Sunday ≥ 5pm local, the
  * nudge email's moment and amount, its own claim (`last_push_weekly`). Streak at
- * risk: ≥ 6pm local, at most once per day (`last_push_streak`). Claims happen
+ * risk: ≥ 6pm local, at most once per day (`last_push_streak`). Daily reminder
+ * (0023, `lib/pennyvault/reminder.ts`): claim `last_push_reminder`. Claims happen
  * BEFORE sending, so overlapping sweeps can't double-send. Returns pushes delivered.
  */
 export async function sendPennyPushes(now: Date = new Date()): Promise<number> {
   if (!pushEnabled()) return 0;
   const rows = await db
-    .select({ id: users.id, baseCurrency: users.baseCurrency, timezone: users.timezone, lastPushWeekly: users.lastPushWeekly, lastPushStreak: users.lastPushStreak })
+    .select({
+      id: users.id,
+      baseCurrency: users.baseCurrency,
+      timezone: users.timezone,
+      lastPushWeekly: users.lastPushWeekly,
+      lastPushStreak: users.lastPushStreak,
+      lastActiveAt: users.lastActiveAt,
+      lastPushReminder: users.lastPushReminder,
+      pennyState: sql<unknown>`(SELECT s.doc FROM pennyvault_state s WHERE s.user_id = "users"."id")`,
+    })
     .from(users)
     .where(and(isNull(users.deletedAt), eq(users.pennyvaultPush, true), sql`EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = "users"."id")`))
     .limit(5000);
@@ -125,13 +137,34 @@ export async function sendPennyPushes(now: Date = new Date()): Promise<number> {
       }
       if (hour >= STREAK_PUSH_LOCAL_HOUR && u.lastPushStreak !== today) {
         const { streak, txns } = await loadStreakState(u.id, u.baseCurrency, today);
-        if (!streakAtRisk(streak.current, txns, u.baseCurrency, today)) continue;
+        if (streakAtRisk(streak.current, txns, u.baseCurrency, today)) {
+          const claimed = await db
+            .update(users)
+            .set({ lastPushStreak: today })
+            .where(and(eq(users.id, u.id), eq(users.pennyvaultPush, true), sql`${users.lastPushStreak} IS DISTINCT FROM ${today}`))
+            .returning({ id: users.id });
+          if (claimed.length) sent += (await pushToUser(u.id, streakPushPayload(streak.current), now)).sent;
+        }
+      }
+      // 0023 daily reminder: ~23.5 h after the last visit, 9am–9pm local, outside quiet hours, ≤ 1 per local day.
+      const parsed = pennyStateSchema.safeParse(u.pennyState ?? {});
+      const settings = stateSettings(parsed.success ? parsed.data : {});
+      const due = reminderDue({
+        enabled: settings.remindersEnabled,
+        lastActiveAt: u.lastActiveAt,
+        lastReminder: u.lastPushReminder,
+        localToday: today,
+        localHour: hour,
+        quietHours: settings.quietHours,
+        now,
+      });
+      if (due) {
         const claimed = await db
           .update(users)
-          .set({ lastPushStreak: today })
-          .where(and(eq(users.id, u.id), eq(users.pennyvaultPush, true), sql`${users.lastPushStreak} IS DISTINCT FROM ${today}`))
+          .set({ lastPushReminder: due })
+          .where(and(eq(users.id, u.id), eq(users.pennyvaultPush, true), sql`${users.lastPushReminder} IS DISTINCT FROM ${due}`))
           .returning({ id: users.id });
-        if (claimed.length) sent += (await pushToUser(u.id, streakPushPayload(streak.current), now)).sent;
+        if (claimed.length) sent += (await pushToUser(u.id, reminderPushPayload(), now)).sent;
       }
     } catch (err) {
       log("push failed", { userId: u.id, error: String(err).slice(0, 200) });
