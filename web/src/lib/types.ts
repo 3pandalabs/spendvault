@@ -953,6 +953,7 @@ export type LinkedAccount = {
   institutionName: string | null;
   label: string | null;
   kind: "bank" | "credit_card" | "investment";
+  subtype: string | null;
   last4: string;
   currency: string;
   includeInNetWorth: boolean;
