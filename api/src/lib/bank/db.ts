@@ -234,6 +234,8 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
   let posted = 0;
   let superseded = 0;
   let removed = 0;
+  // Still-pending rows whose amount/date the bank changed: receipts linked to them are re-checked.
+  let changedPending = 0;
   await db.transaction(async (tx) => {
     for (let i = 0; i < txns.length; i++) {
       const t = txns[i];
@@ -273,7 +275,7 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
         // Seen before. Only a row that is still pending changes: the bank may have moved
         // its amount/date/description, or posted it (same row, user edits kept).
         const [cur] = await tx
-          .select({ id: transactions.id, pending: transactions.pending, category: transactions.category, categoryLocked: transactions.categoryLocked, tags: transactions.tags, note: transactions.note, bizUse: transactions.bizUse, bizPct: transactions.bizPct, scheduleCLine: transactions.scheduleCLine })
+          .select({ id: transactions.id, pending: transactions.pending, amount: transactions.amount, postedOn: transactions.postedOn, category: transactions.category, categoryLocked: transactions.categoryLocked, tags: transactions.tags, note: transactions.note, bizUse: transactions.bizUse, bizPct: transactions.bizPct, scheduleCLine: transactions.scheduleCLine })
           .from(transactions)
           .where(and(eq(transactions.userId, userId), eq(transactions.fingerprint, fingerprint)))
           .limit(1);
@@ -283,10 +285,13 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
           .update(transactions)
           .set({ postedOn: t.postedOn, descriptionRaw: t.description, merchant, amount, direction: t.direction, category, pending: t.pending })
           .where(and(eq(transactions.id, cur.id), eq(transactions.userId, userId), eq(transactions.pending, true)));
-        if (t.pending) continue;
+        if (t.pending) {
+          if (Number(cur.amount) !== Number(amount) || cur.postedOn !== t.postedOn) changedPending++;
+          continue;
+        }
         posted++;
         rowId = cur.id;
-        const { id: _id, pending: _p, ...edits } = cur;
+        const { id: _id, pending: _p, amount: _a, postedOn: _d, ...edits } = cur;
         mine = { ...edits, category, tags: edits.tags ?? [] };
       }
       // The bank row wins: supersede the matching live alert / statement / CSV row (never manual).
@@ -343,9 +348,11 @@ export async function syncConnection(connectionId: string, source: ProviderSourc
   });
 
   ingestLog.info({ userId, connectionId: conn.id, added, posted, superseded, removed }, "bank sync done");
-  if (added || posted || removed) {
+  // Receipts: new rows (pending ones too) can match unmatched receipts; posted, changed or
+  // removed rows re-check auto links and put receipts of deleted rows back to unmatched.
+  if (added || posted || removed || changedPending) {
     try {
-      await recomputeAlertsForUser(userId);
+      if (added || posted || removed) await recomputeAlertsForUser(userId);
       await rematchReceiptsForUser(userId);
     } catch (err) {
       ingestLog.warn({ userId, err: errKind(err) }, "post-sync recompute failed");

@@ -6,6 +6,11 @@
 // eligible candidates the score blends amount closeness, date closeness and a
 // fuzzy merchant-name similarity. Auto-linking needs either a merchant signal
 // or a single unambiguous candidate; anything else is left for the user.
+//
+// Pending bank charges (0012) are candidates too: people photograph a receipt
+// right after paying, while the charge is still pending. On an equal score the
+// posted candidate wins, and a pending copy of the best posted candidate is not
+// a rival (it is usually the same purchase: an alert line + the pending bank row).
 import { categorize } from "../categories.js";
 import { round2 } from "../money.js";
 
@@ -32,9 +37,16 @@ export type MatchCandidate = {
   descriptionRaw: string;
   currency: string;
   direction: string;
+  /** Linked-bank row the bank still shows as pending (0012). */
+  pending?: boolean;
 };
 
-export type ScoredCandidate = { id: string; score: number; merchantScore: number; amountDiff: number; dayDiff: number };
+export type ScoredCandidate = { id: string; score: number; merchantScore: number; amountDiff: number; dayDiff: number; pending: boolean };
+
+/** A tip added after the card was authorized: the posted charge may be up to this much above the receipt total. */
+export const TIP_MAX_PCT = 0.3;
+/** Days a linked charge's date may drift past the match window when it posts. */
+export const POST_DRIFT_DAYS = 4;
 
 const DAY_MS = 86_400_000;
 const toMs = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
@@ -124,7 +136,7 @@ export function scoreCandidate(r: MatchReceipt, c: MatchCandidate): ScoredCandid
   const dateScore = r.purchasedOn ? 1 - days / (DATE_WINDOW_DAYS + 1) : 0.5;
   const merchantScore = receiptMerchantScore(r.merchant, c);
   const score = round2(0.4 * amountScore + 0.3 * dateScore + 0.3 * merchantScore);
-  return { id: c.id, score, merchantScore: round2(merchantScore), amountDiff, dayDiff: days };
+  return { id: c.id, score, merchantScore: round2(merchantScore), amountDiff, dayDiff: days, pending: c.pending === true };
 }
 
 /** Eligible candidates, best first. */
@@ -132,7 +144,8 @@ export function rankCandidates(r: MatchReceipt, cands: readonly MatchCandidate[]
   return cands
     .map((c) => scoreCandidate(r, c))
     .filter((x): x is ScoredCandidate => x !== null)
-    .sort((a, b) => b.score - a.score || a.dayDiff - b.dayDiff || a.id.localeCompare(b.id));
+    // Equal score: posted before pending, then the closer date.
+    .sort((a, b) => b.score - a.score || Number(a.pending) - Number(b.pending) || a.dayDiff - b.dayDiff || a.id.localeCompare(b.id));
 }
 
 /** The candidate to auto-link, or null when nothing is eligible or the choice is ambiguous. */
@@ -140,15 +153,38 @@ export function pickMatch(r: MatchReceipt, cands: readonly MatchCandidate[]): Sc
   const ranked = rankCandidates(r, cands);
   const best = ranked[0];
   if (!best) return null;
-  const second = ranked[1];
+  // A posted best: pending candidates are not rivals (a pending row is often the same
+  // purchase as a posted alert line; when it posts the bank row supersedes that line
+  // and the link follows). A pending best keeps every rival.
+  const rivals = best.pending ? ranked.slice(1) : ranked.slice(1).filter((x) => !x.pending);
+  const second = rivals[0];
   if (best.merchantScore >= MERCHANT_SIGNAL) {
     // Two equally good merchant matches (two identical DMart bills): don't guess.
     if (second && second.merchantScore >= MERCHANT_SIGNAL && best.score - second.score < 0.05) return null;
     return best.score >= AUTO_MATCH_MIN_SCORE ? best : null;
   }
   // No merchant signal: only a single eligible candidate on a dated receipt.
-  if (ranked.length === 1 && r.purchasedOn && best.score >= 0.5) return best;
+  if (!second && r.purchasedOn && best.score >= 0.5) return best;
   return null;
+}
+
+/**
+ * Does an AUTO link still hold after its transaction changed (a pending charge that
+ * posted with a tip or a later date)? Same currency, a debit, amount within the
+ * normal tolerance or up to TIP_MAX_PCT above the total (a tip only adds), and the
+ * date within the match window plus POST_DRIFT_DAYS. False → the link is cleared
+ * and the receipt is matched again.
+ */
+export function linkStillFits(
+  r: Pick<MatchReceipt, "total" | "purchasedOn" | "receivedOn" | "currency">,
+  c: Pick<MatchCandidate, "amount" | "postedOn" | "currency" | "direction">,
+): boolean {
+  if (c.direction !== "debit" || c.currency !== r.currency) return false;
+  const diff = round2(c.amount - r.total);
+  const amountOk = Math.abs(diff) <= amountTolerance(r.total) || (diff > 0 && diff <= round2(r.total * TIP_MAX_PCT));
+  if (!amountOk) return false;
+  const w = matchWindow(r);
+  return c.postedOn >= addDays(w.from, -POST_DRIFT_DAYS) && c.postedOn <= addDays(w.to, POST_DRIFT_DAYS);
 }
 
 /** Lenient 0..1 closeness for the "link to a different transaction" picker (no eligibility cut-offs). */

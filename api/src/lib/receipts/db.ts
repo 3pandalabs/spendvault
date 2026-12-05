@@ -8,7 +8,7 @@ import { documents, receiptItems, receipts, transactions, type ReceiptMatchStatu
 import { categorize, type Category } from "../categories.js";
 import { errKind, ingestLog } from "../ingest/log.js";
 import { num, toDbAmount, toNum } from "../money.js";
-import { amountTolerance, looseScore, matchWindow, pickMatch, type MatchCandidate, type MatchReceipt } from "./match.js";
+import { amountTolerance, linkStillFits, looseScore, matchWindow, pickMatch, type MatchCandidate, type MatchReceipt } from "./match.js";
 import { allocateItems, type ItemizedTxn, type SplitItem, type SplitPart } from "./split.js";
 import type { ReceiptExtraction } from "./llm.js";
 import { findDuplicate, type DupReceipt } from "./duplicates.js";
@@ -76,7 +76,12 @@ function toMatchReceipt(r: ReceiptRow, receivedOn: string): MatchReceipt | null 
   return { total, purchasedOn: r.purchasedOn, receivedOn, merchant: r.merchant, currency: r.currency, rejected: r.rejectedTxnIds };
 }
 
-/** Debit, non-superseded, not-yet-linked transactions in the window and amount band. */
+/**
+ * Debit, non-superseded, not-yet-linked transactions in the window and amount band.
+ * Pending bank rows (0012) included: a receipt is usually photographed while the
+ * charge is still pending. Linking never changes totals (receipts only split a
+ * transaction's own amount, and pending rows stay out of every spend view).
+ */
 async function loadCandidates(userId: string, receiptId: string, mr: MatchReceipt, widen = false): Promise<MatchCandidate[]> {
   const w = matchWindow(mr);
   const pad = widen ? 4 : 0;
@@ -90,13 +95,13 @@ async function loadCandidates(userId: string, receiptId: string, mr: MatchReceip
       descriptionRaw: transactions.descriptionRaw,
       currency: transactions.currency,
       direction: transactions.direction,
+      pending: transactions.pending,
     })
     .from(transactions)
     .where(
       and(
         eq(transactions.userId, userId),
         isNull(transactions.supersededBy),
-        eq(transactions.pending, false),
         eq(transactions.direction, "debit"),
         gte(transactions.postedOn, sql`${w.from}::date - ${pad}::int`),
         lte(transactions.postedOn, sql`${w.to}::date + ${pad}::int`),
@@ -138,9 +143,61 @@ export async function matchReceipt(userId: string, receiptId: string): Promise<b
   }
 }
 
+/** Bank rows change in place only while pending (0012), which lasts days: look this far back. */
+const RECHECK_LINK_DAYS = 45;
+
 /**
- * After new statements/alerts land: follow alert→statement supersession,
- * clear links whose transaction was deleted, then try every unlinked receipt.
+ * Clear AUTO links whose bank transaction changed so it no longer fits the receipt
+ * (`linkStillFits`: a pending charge that posted far above the total, beyond a tip,
+ * or on a much later date). Confirmed links are never touched. Returns how many.
+ */
+async function dropStaleAutoLinks(userId: string): Promise<number> {
+  const rows = await db
+    .select({
+      id: receipts.id,
+      total: receipts.total,
+      purchasedOn: receipts.purchasedOn,
+      currency: receipts.currency,
+      createdAt: documents.createdAt,
+      amount: transactions.amount,
+      postedOn: transactions.postedOn,
+      txnCurrency: transactions.currency,
+      direction: transactions.direction,
+    })
+    .from(receipts)
+    .innerJoin(documents, eq(documents.id, receipts.documentId))
+    .innerJoin(transactions, eq(transactions.id, receipts.transactionId))
+    .where(
+      and(
+        eq(receipts.userId, userId),
+        eq(transactions.userId, userId),
+        eq(receipts.matchStatus, "auto"),
+        eq(transactions.sourceKind, "bank"),
+        gte(transactions.postedOn, sql`current_date - ${RECHECK_LINK_DAYS}::int`),
+      ),
+    );
+  const stale = rows
+    .filter((r) => {
+      const total = toNum(r.total);
+      if (total === null || total <= 0) return true;
+      const receipt = { total, purchasedOn: r.purchasedOn, receivedOn: r.createdAt.toISOString().slice(0, 10), currency: r.currency };
+      return !linkStillFits(receipt, { amount: num(r.amount), postedOn: r.postedOn, currency: r.txnCurrency, direction: r.direction });
+    })
+    .map((r) => r.id);
+  if (!stale.length) return 0;
+  await db
+    .update(receipts)
+    .set({ transactionId: null, matchStatus: "unmatched", matchedAt: null, updatedAt: new Date() })
+    .where(and(eq(receipts.userId, userId), inArray(receipts.id, stale), eq(receipts.matchStatus, "auto")));
+  ingestLog.info({ userId, receipts: stale.length }, "receipt auto links cleared after the charge changed");
+  return stale.length;
+}
+
+/**
+ * After new statements/alerts/bank rows land: follow alert→statement supersession,
+ * clear auto links whose bank charge changed beyond the receipt (pending → posted),
+ * set receipts whose transaction was deleted (FK set null, e.g. a voided pending
+ * charge) back to unmatched, then try every unlinked receipt.
  */
 export async function rematchReceiptsForUser(userId: string): Promise<number> {
   // Move links off alert rows a statement line has since superseded (unless the
@@ -150,6 +207,7 @@ export async function rematchReceiptsForUser(userId: string): Promise<number> {
     FROM transactions t
     WHERE r.user_id = ${userId} AND r.transaction_id = t.id AND t.superseded_by IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM receipts x WHERE x.transaction_id = t.superseded_by)`);
+  await dropStaleAutoLinks(userId);
   await db
     .update(receipts)
     .set({ matchStatus: "unmatched", matchedAt: null, updatedAt: new Date() })
@@ -344,6 +402,7 @@ export async function loadItemizedTxns(userId: string, from: string, to: string)
         isNull(receipts.duplicateOf),
         eq(transactions.categoryLocked, false),
         isNull(transactions.supersededBy),
+        // A receipt may be linked to a pending charge (0012); its split only counts once the charge posts, like the charge itself.
         eq(transactions.pending, false),
         gte(transactions.postedOn, from),
         lte(transactions.postedOn, to),
