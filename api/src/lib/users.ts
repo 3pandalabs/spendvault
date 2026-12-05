@@ -23,6 +23,7 @@ export function userView(u: UserRow) {
     businessName: u.businessName ?? null,
     dealsHidden: u.dealsHidden,
     dealsZip: u.dealsZip ?? null,
+    cardUtilThreshold: u.cardUtilThreshold ?? null,
     createdAt: u.createdAt.toISOString(),
   };
 }

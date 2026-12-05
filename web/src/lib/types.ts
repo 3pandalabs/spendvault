@@ -51,6 +51,8 @@ export type User = {
   /** 0007 Better deals: the user turned the feature off / optional US ZIP. */
   dealsHidden?: boolean;
   dealsZip?: string | null;
+  /** 0026 card utilization alert threshold in percent (null = off; absent on an older API). */
+  cardUtilThreshold?: number | null;
   createdAt: string;
 };
 
@@ -99,7 +101,7 @@ export type FixedVariable = {
 };
 
 export type Plan = "free" | "plus";
-export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals" | "bank_sync" | "card_rewards_history";
+export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals" | "bank_sync" | "card_rewards_history" | "card_history" | "signup_bonus";
 export type BillingState = {
   enabled: boolean;
   status: string | null;
@@ -121,6 +123,8 @@ export type BillingPlans = {
 export type MePatch = {
   /** 0017 budget month start. */
   monthStart?: MonthStart;
+  /** 0026 card utilization alert threshold (1..100, null = off). */
+  cardUtilThreshold?: number | null;
   displayName?: string;
   alertEmails?: boolean;
   deleteOriginals?: boolean;
@@ -355,7 +359,10 @@ export type AlertKind =
   | "statement_ready"
   | "annual_fee_due"
   | "subscription_price_up"
-  | "duplicate_charge";
+  | "duplicate_charge"
+  | "card_closing_soon"
+  | "card_utilization_high"
+  | "card_bonus_deadline";
 
 export type Alert = {
   id: string;

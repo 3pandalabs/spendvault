@@ -13,6 +13,7 @@ import { businessRoutes } from "./routes/business.js";
 import { accountantGuard } from "./lib/business/access.js";
 import { activeGrant, touchGrant } from "./lib/business/db.js";
 import { calculatorRoutes } from "./routes/calculators.js";
+import { cardToolRoutes } from "./routes/cardTools.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { dealsRoutes } from "./routes/dealsDb.js";
 import { documentRoutes } from "./routes/documents.js";
@@ -92,6 +93,7 @@ await app.register(billingRoutes);
 await app.register(bankRoutes);
 await app.register(businessRoutes);
 await app.register(calculatorRoutes);
+await app.register(cardToolRoutes); // 0026 card batch 2
 await app.register(dealsRoutes);
 await app.register(whatsappRoutes);
 await app.register(internalRoutes);

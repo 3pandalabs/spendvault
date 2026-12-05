@@ -15,6 +15,9 @@ import { effectivePlan, hasFeature } from "../plan.js";
 import { detectSpikes } from "./spikes.js";
 import { addDays } from "./util.js";
 import { cardDueAlerts } from "./cards.js";
+import { cardCycleAlerts } from "./cardCycle.js";
+import { bonusAlerts } from "./cardBonus.js";
+import { loadCardBonuses, loadCardsOverview } from "../cardsDb.js";
 import { refundAlerts } from "./refunds.js";
 import { trialAlerts } from "./trials.js";
 import { buildPeriodDigest, digestsDue, digestWorthSending, summarizePeriod, type Period } from "./periodDigest.js";
@@ -42,6 +45,10 @@ export async function recomputeAlertsForUser(userId: string): Promise<number> {
       budgetRolloverSince: users.budgetRolloverSince,
       monthStartKind: users.monthStartKind,
       monthStartDay: users.monthStartDay,
+      cardUtilThreshold: users.cardUtilThreshold,
+      plan: users.plan,
+      planStatus: users.planStatus,
+      planRenewsAt: users.planRenewsAt,
     })
     .from(users)
     .where(and(eq(users.id, userId), isNull(users.deletedAt)))
@@ -73,6 +80,8 @@ export async function recomputeAlertsForUser(userId: string): Promise<number> {
     ...returnWindowAlerts(receiptRows, today),
     ...refundAlerts(watches.filter((w) => !w.resolvedAt).map(watchInput), today),
     ...trialAlerts(txns, u.baseCurrency, today),
+    // 0026 card batch 2: closing soon / utilization (threshold null = off) + sign-up bonus deadline (Plus).
+    ...(await cardBatch2Alerts(userId, u, today)),
   ];
   if (candidates.length === 0) return 0;
   const inserted = await db
@@ -95,6 +104,20 @@ export async function recomputeAlertsForUser(userId: string): Promise<number> {
     .onConflictDoNothing({ target: [alerts.userId, alerts.dedupeKey] })
     .returning({ id: alerts.id });
   return inserted.length;
+}
+
+async function cardBatch2Alerts(
+  userId: string,
+  u: { baseCurrency: string; cardUtilThreshold: number | null; plan: string; planStatus: string | null; planRenewsAt: Date | null },
+  today: string,
+) {
+  const threshold = u.cardUtilThreshold ?? null;
+  const bonusOn = hasFeature(effectivePlan(u, env.BILLING), "signup_bonus");
+  const [overview, bonuses] = await Promise.all([
+    threshold === null ? null : loadCardsOverview(userId, u.baseCurrency, today, threshold),
+    bonusOn ? loadCardBonuses(userId, today) : [],
+  ]);
+  return [...(overview ? cardCycleAlerts(overview.items, overview.overall, today, threshold) : []), ...bonusAlerts(bonuses, today)];
 }
 
 const DIGEST_MAX_ITEMS = 10;
@@ -250,6 +273,12 @@ async function reminderUsers(): Promise<string[]> {
       WHERE u.deleted_at IS NULL AND (r.purchased_on > current_date - 400 OR r.warranty_until BETWEEN current_date - 1 AND current_date + 32)
     UNION SELECT w.user_id FROM refund_watches w JOIN users u ON u.id = w.user_id
       WHERE u.deleted_at IS NULL AND w.resolved_at IS NULL AND w.returned_on > current_date - 130
+    -- 0026: card statements closing soon (a cycle after a recent statement) + bonus deadlines
+    UNION SELECT d.user_id FROM documents d JOIN users u ON u.id = d.user_id
+      WHERE u.deleted_at IS NULL AND u.card_util_threshold IS NOT NULL AND d.kind = 'statement'
+        AND d.period_end BETWEEN current_date - 40 AND current_date
+    UNION SELECT b.user_id FROM card_bonuses b JOIN users u ON u.id = b.user_id
+      WHERE u.deleted_at IS NULL AND b.deadline BETWEEN current_date AND current_date + 8
     LIMIT 5000`);
   return r.rows.map((x) => x.user_id);
 }

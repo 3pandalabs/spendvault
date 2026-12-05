@@ -6,6 +6,7 @@
 // authorization boundary.
 
 import { APP_PAYMENTS_ERROR, APP_PAYMENTS_MESSAGE, isInAndroidApp, isPaymentRequest } from "./appPayments";
+import type { BalanceTransferInput, BalanceTransferResult, CardBonus, CardBonusInput, CardFees, CardsOverview } from "./cardTypes";
 import type {
   Account,
   Alert,
@@ -582,3 +583,12 @@ export const listClients = () => call<{ items: AccountantClient[] }>("/accountan
 export const leaveClient = (ownerId: string) => call<void>(`/accountant/clients/${enc(ownerId)}`, { method: "DELETE" });
 export const previewAccountantInvite = (token: string) => call<AccountantInvitePreview>(`/accountant/join${qs({ token })}`);
 export const acceptAccountantInvite = (token: string) => call<{ ownerId: string; clients: AccountantClient[] }>("/accountant/join", { method: "POST", body: { token } });
+
+// ---- card batch 2 (0026) ----
+export const getCardsOverview = () => call<CardsOverview>("/cards/overview");
+export const setCardApr = (accountId: string, apr: number | null) => call<{ accountId: string; apr: number | null }>(`/cards/${enc(accountId)}/apr`, { method: "PUT", body: { apr } });
+export const getCardFees = () => call<CardFees>("/cards/fees");
+export const calcBalanceTransfer = (b: BalanceTransferInput) => call<BalanceTransferResult>("/cards/balance-transfer", { method: "POST", body: b });
+export const listCardBonuses = () => call<{ items: CardBonus[] }>("/cards/bonuses");
+export const setCardBonus = (accountId: string, b: CardBonusInput) => call<CardBonus>(`/cards/${enc(accountId)}/bonus`, { method: "PUT", body: b });
+export const deleteCardBonus = (accountId: string) => call<void>(`/cards/${enc(accountId)}/bonus`, { method: "DELETE" });

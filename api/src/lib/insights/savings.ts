@@ -16,6 +16,7 @@
 
 import { classifyFee, detectDuplicates, feeLabel, isFee, type FeeType } from "./fees.js";
 import { totalSpend } from "./budgets.js";
+import { feeTipCardLine } from "./cardCosts.js";
 import { detectRecurring, isSubscriptionLike, type Recurring } from "./recurring.js";
 import {
   addMonths,
@@ -83,6 +84,8 @@ export function computeSavings(opts: {
   checking?: ReadonlyArray<{ balance: number; asOf: string }>;
   /** 0025 missed card-reward tips (cardRewards.ts missedRewardTips): rewards earned, not spend cut, so they claim nothing. */
   cardTips?: readonly Tip[];
+  /** 0026: account id → label, so the interest / foreign-transaction fee tips can name the card. */
+  accountLabels?: ReadonlyMap<string, string>;
 }): SavingsData {
   const { currency, today } = opts;
   const txns = usable(opts.txns, currency).filter((t) => daysBetween(t.postedOn, today) <= 365);
@@ -195,7 +198,9 @@ export function computeSavings(opts: {
     if (!build) continue;
     const yearly = a.amount * (1 + gstRate);
     const [title, body] = build(fmt(yearly));
-    tips.push({ id: `fee:${type}`, kind: "fee", title, body, monthlySaving: round2(yearly / 12) });
+    // 0026: name the card behind most of the interest / foreign-transaction fees.
+    const cardLine = type === "interest" || type === "forex" ? feeTipCardLine(txns, type, opts.accountLabels, currency, today) : "";
+    tips.push({ id: `fee:${type}`, kind: "fee", title, body: body + cardLine, monthlySaving: round2(yearly / 12) });
   }
 
   // ---- duplicates (last 90 days)

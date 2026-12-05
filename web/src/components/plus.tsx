@@ -21,6 +21,8 @@ const WHAT: Record<PlusFeature, string> = {
   deals: "Better deals", // free (lib/plan.ts), never shown as Plus
   bank_sync: "Connect your bank",
   card_rewards_history: "Missed card rewards",
+  card_history: "Interest and fees by card",
+  signup_bonus: "The sign-up bonus tracker",
 };
 
 /**

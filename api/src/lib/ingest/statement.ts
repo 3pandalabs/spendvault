@@ -39,6 +39,26 @@ const MIN_DUE = [/minimum (amount|payment) due/i, /minimum due/i, /min\.? amt\.?
 const CREDIT_LIMIT = [/(?<!available |cash )credit limit/i, /(?<!available )credit line/i, /total credit limit/i];
 const DUE_DATE = [/payment due date/i, /(?<!statement )due date/i];
 
+/**
+ * 0026: purchase APR from a US card statement's interest table ("Purchases 24.99%(v)",
+ * "Purchase APR 24.99%", "Standard Purchases 29.24% (v)"). Only when the statement
+ * says "Annual Percentage Rate"; a monthly rate ("3.6% per month", India) is never read.
+ * Returns the percent (0 < x < 100) or null.
+ */
+export function findPurchaseApr(lines: readonly string[]): number | null {
+  if (!lines.some((l) => /annual\s+percentage\s+rate/i.test(l))) return null;
+  for (const line of lines) {
+    if (/per\s+month|monthly/i.test(line)) continue;
+    const m =
+      line.match(/^\s*(?:standard\s+)?purchases?\b(?:\s+apr)?[^%\d]{0,20}(\d{1,2}(?:\.\d{1,3})?)\s*%/i) ??
+      line.match(/\bpurchase\s+(?:annual\s+percentage\s+rate|apr)\b[^%\d]{0,20}(\d{1,2}(?:\.\d{1,3})?)\s*%/i);
+    if (!m) continue;
+    const v = Number(m[1]);
+    if (v > 0 && v < 100) return Math.round(v * 100) / 100;
+  }
+  return null;
+}
+
 /** Credit limits are often printed without cents ("Credit Limit $5,000"): accept a whole amount right after the label. */
 function labelLimit(lines: string[], res: RegExp[]): number | null {
   const v = labelValue(lines, res);
@@ -288,6 +308,7 @@ export function parseStatementText(text: string, opts: StatementOptions = {}): P
           dueDate,
           minimumDue: minimumDue === null ? null : Math.abs(minimumDue),
           creditLimit: creditLimit === null || creditLimit === 0 ? null : Math.abs(creditLimit),
+          purchaseApr: findPurchaseApr(lines),
         }
       : {}),
     txns,
