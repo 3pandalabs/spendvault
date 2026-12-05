@@ -72,7 +72,18 @@ export type Me = User & {
   /** 0017 budget month: the setting and what it resolves to now. */
   monthStart?: MonthStart;
   period?: PeriodBasisInfo;
+  /** 0024 PennyVault safety settings + payday split (user-entered numbers only). */
+  weeklyMoveCap?: number | null;
+  rulesPaused?: boolean;
+  lowBalanceFloor?: number | null;
+  floorAccountId?: string | null;
+  paydaySplit?: PaydaySplitLine[];
 };
+
+// ---- 0024 PennyVault batch 4A ----
+export type PaydaySplitLine = { goalId: string; pct: number | null; amount: number | null };
+export type SkippedReason = "paused" | "low_balance";
+export type GoalKind = "standard" | "maybuy" | "bill";
 
 // ---- 0017 budget month ----
 export type MonthStart = { kind: "calendar" } | { kind: "day"; day: number } | { kind: "payday" };
@@ -123,6 +134,11 @@ export type MePatch = {
   businessName?: string | null;
   dealsHidden?: boolean;
   dealsZip?: string | null;
+  /** 0024 safety settings. */
+  weeklyMoveCap?: number | null;
+  rulesPaused?: boolean;
+  lowBalanceFloor?: number | null;
+  floorAccountId?: string | null;
 };
 
 // ---- Better deals (0007; only when me.features.deals) ----
@@ -713,6 +729,17 @@ export type Goal = {
     status: GoalStatus;
   };
   contributions: Array<{ id: string; amount: number; contributedOn: string; note: string | null; source?: "rules" | null; createdAt: string }>;
+  /** 0024 goal kinds (maybuy / bill fields are null for other kinds). */
+  kind?: GoalKind;
+  item?: string | null;
+  decideBy?: string | null;
+  decision?: "bought" | "passed" | "waiting" | null;
+  decidedAt?: string | null;
+  recurrence?: { every: "month" | "quarter" | "year" | "days"; days: number | null } | null;
+  dueDay?: number | null;
+  nextDueOn?: string | null;
+  cycleStartedAt?: string | null;
+  cycles?: Array<{ startedAt: string; endedAt: string; dueOn: string; saved: number }>;
 };
 
 // ---- 0011: saving rules (SpendVault never moves money) ----
@@ -742,6 +769,9 @@ export type SavingRule = {
   roundTo?: number | null;
   reverse?: boolean;
   baseline?: number | null;
+  /** 0024: round_up only (1..10); the rule's pause start while paused. */
+  multiplier?: number | null;
+  pausedSince?: string | null;
   active: boolean;
   startsOn: string;
   createdAt: string;
@@ -750,7 +780,21 @@ export type SavingRule = {
 export type SavingRules = {
   currency: string;
   rules: SavingRule[];
-  owedByGoal: Array<{ goalId: string; owed: number }>;
+  /** owed = after the weekly cap; capped = the part over it (0024). */
+  owedByGoal: Array<{ goalId: string; owed: number; capped?: number }>;
+  capped?: number;
+  skippedReason?: SkippedReason | null;
+  safety?: {
+    weeklyMoveCap: number | null;
+    movedThisWeek: number;
+    capLeft: number | null;
+    rulesPaused: boolean;
+    pausedSince: string | null;
+    lowBalanceFloor: number | null;
+    floorAccountId: string | null;
+    floorBalance: number | null;
+    floorBalanceAsOf: string | null;
+  };
   streak: { current: number; best90: number; through: string | null; freezesLeft?: number; frozenWeeks?: string[] };
 };
 export type SavingRuleInput = { goalId: string; kind: SavingRuleKind; match?: string | null; category?: string | null; minAmount?: number | null; amount: number };

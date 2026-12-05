@@ -16,6 +16,8 @@ import {
   HABIT_DEFAULT_PER_DAY,
   HABIT_MAX_PER_DAY,
   MAX_SAVING_RULES,
+  MULTIPLIER_MAX,
+  MULTIPLIER_MIN,
   PAYDAY_MAX_PCT,
   PERCENT_PURCHASE_MAX,
   PERCENT_PURCHASE_MIN,
@@ -24,6 +26,7 @@ import {
   SAVING_RULE_KINDS,
   SCHEDULE_CADENCES,
   SPEND_LESS_CADENCES,
+  togglePause,
   type RuleCadence,
   type RuleLimits,
   type SavingRuleKind,
@@ -35,14 +38,17 @@ import {
   deleteHabitLog,
   detectSubscriptionFor,
   loadDetectedMoves,
+  loadPaydayView,
   loadSavingRuleHits,
   loadSavingRules,
+  pauseRangesOf,
   settleSavingRules,
   useStreakFreeze,
   userBasicsRow,
 } from "../lib/toolsDb.js";
 import { addDays, daysBetween } from "../lib/insights/util.js";
 import { notifyPartner } from "../lib/pennyvault/db.js";
+import { checkSplit, MAX_SPLIT_LINES } from "../lib/insights/paydaySplit.js";
 import { todayFor } from "../lib/userTime.js";
 
 const UUID = z.string().uuid();
@@ -67,6 +73,7 @@ type RuleShape = {
   amount: number | null; // null = not given (a default may apply)
   cadence: string | null;
   roundTo: number | null;
+  multiplier: number | null; // 0024 round_up (default 1)
   reverse: boolean;
   baseline: number | null;
   maxPerDay: number | null;
@@ -89,6 +96,7 @@ function normalize(r: RuleShape, lim: RuleLimits): RuleShape {
     amount: k === "round_up" || k === "spend_less" ? 0 : k === "challenge_52" ? (r.amount ?? 1) : k === "challenge_365" ? (r.amount ?? lim.challenge365DefaultStep) : r.amount,
     cadence: k === "schedule" || k === "spend_less" ? r.cadence : null,
     roundTo: k === "round_up" ? r.roundTo : null,
+    multiplier: k === "round_up" ? (r.multiplier ?? 1) : null,
     reverse: k === "challenge_52" || k === "challenge_365" ? r.reverse : false,
     baseline: k === "spend_less" ? r.baseline : null,
     maxPerDay: k === "habit" ? (r.maxPerDay ?? HABIT_DEFAULT_PER_DAY) : null,
@@ -126,6 +134,7 @@ function checkRule(r: RuleShape, lim: RuleLimits, keptRoundTo: number | null = n
       return;
     case "round_up":
       if (r.roundTo === null || (r.roundTo !== keptRoundTo && !lim.roundTo.includes(r.roundTo))) throw invalid("invalid_round_to");
+      if (!Number.isInteger(r.multiplier) || !inRange(r.multiplier, MULTIPLIER_MIN, MULTIPLIER_MAX)) throw invalid("invalid_multiplier");
       return;
     case "challenge_52":
       if (!inRange(r.amount, 0, lim.challengeStepMax, false)) throw invalid("invalid_amount");
@@ -170,6 +179,7 @@ const dbFields = (r: RuleShape) => ({
   amount: toDbAmount(r.amount ?? 0),
   cadence: r.cadence,
   roundTo: r.roundTo,
+  multiplier: r.multiplier,
   reverse: r.reverse,
   baseline: r.baseline === null ? null : toDbAmount(r.baseline),
   maxPerDay: r.maxPerDay,
@@ -185,6 +195,7 @@ const optionalFields = {
   amount: z.number().finite().optional(),
   cadence: z.string().max(10).nullable().optional(),
   roundTo: z.number().finite().nullable().optional(),
+  multiplier: z.number().finite().nullable().optional(),
   reverse: z.boolean().optional(),
   baseline: z.number().finite().nullable().optional(),
   condition: z.string().max(20).nullable().optional(),
@@ -223,6 +234,7 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
           amount: b.amount ?? null,
           cadence: b.cadence ?? null,
           roundTo: b.roundTo ?? null,
+          multiplier: b.multiplier ?? null,
           reverse: b.reverse ?? false,
           baseline: b.baseline ?? null,
           maxPerDay: b.maxPerDay ?? null,
@@ -270,6 +282,7 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
           amount: pick(b.amount, toNum(r.amount)),
           cadence: pick(b.cadence, r.cadence),
           roundTo: pick(b.roundTo, r.roundTo),
+          multiplier: pick(b.multiplier, r.multiplier),
           reverse: pick(b.reverse, r.reverse),
           baseline: pick(b.baseline, toNum(r.baseline)),
           maxPerDay: pick(b.maxPerDay, r.maxPerDay),
@@ -280,9 +293,11 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
       );
       checkRule(merged, lim, b.roundTo === undefined ? r.roundTo : null);
       if (kind === "cancelled_subscription" && b.match !== undefined && merged.match !== r.match) merged = await resolveSubscription(userId, currency, today, merged);
+      // 0024: pausing opens a pause range from today; resuming closes it yesterday.
+      const pause = b.active !== undefined && b.active !== r.active ? { active: b.active, pausedRanges: togglePause(pauseRangesOf(r.pausedRanges), !b.active, today) } : {};
       await db
         .update(savingRules)
-        .set({ ...(b.active !== undefined ? { active: b.active } : {}), ...dbFields(merged) })
+        .set({ ...pause, ...dbFields(merged) })
         .where(and(eq(savingRules.id, r.id), eq(savingRules.userId, userId)));
       // 0023: tell the accountability partner (no amounts; ≤ 1 per day; never fails this request).
       if (b.active === false && r.active) void notifyPartner(userId, "rules_paused");
@@ -376,6 +391,34 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
     req.log.info({ userId: req.userId!, moveId: req.params.moveId }, "detected move dismissed");
     return reply.code(204).send();
   });
+
+  // 0024 payday split: the user's own plan (pct or amount per goal); the payday is detected, never moved.
+  app.get("/saving-rules/payday", { preHandler: requireAuth }, async (req) => {
+    const userId = req.userId!;
+    const { currency, today } = await basics(userId);
+    return loadPaydayView(userId, currency, today);
+  });
+
+  const splitLine = z.object({ goalId: UUID, pct: z.number().finite().nullable().optional(), amount: z.number().finite().nullable().optional() }).strict();
+  app.put(
+    "/saving-rules/payday-split",
+    { preHandler: requireAuth, schema: { body: z.object({ lines: z.array(splitLine).max(MAX_SPLIT_LINES) }).strict() } },
+    async (req) => {
+      const userId = req.userId!;
+      const { currency, today } = await basics(userId);
+      const lines = req.body.lines.map((l) => ({ goalId: l.goalId, pct: l.pct ?? null, amount: l.amount ?? null }));
+      const err = checkSplit(lines, currency);
+      if (err) throw invalid(err);
+      if (lines.length) {
+        const own = await db.select({ id: savingsGoals.id }).from(savingsGoals).where(eq(savingsGoals.userId, userId));
+        const ids = new Set(own.map((g) => g.id));
+        if (lines.some((l) => !ids.has(l.goalId))) throw notFound();
+      }
+      await db.update(users).set({ paydaySplit: lines }).where(eq(users.id, userId));
+      req.log.info({ userId, lines: lines.length }, "payday split saved");
+      return loadPaydayView(userId, currency, today);
+    },
+  );
 
   // 0013: one streak freeze per calendar month.
   app.post("/saving-rules/streak/freeze", { preHandler: requireAuth }, async (req) => {

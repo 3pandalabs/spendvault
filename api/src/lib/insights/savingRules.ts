@@ -91,10 +91,14 @@ export type RuleLimits = {
   baselineMax: number;
   paydayDefaultMin: number;
   roundTo: readonly number[];
+  /** 0024 safety settings + payday split (user-entered numbers only). */
+  weeklyCapMax: number;
+  floorMax: number;
+  splitAmountMax: number;
 };
 export const RULE_LIMITS: Readonly<Record<"USD" | "INR", RuleLimits>> = {
-  USD: { perPurchaseMax: 10_000, scheduleMax: 10_000, subscriptionMax: 10_000, challengeStepMax: 100, challenge365StepMax: 1, challenge365DefaultStep: 0.01, habitMax: 100, weatherMax: 100, baselineMax: 1_000_000, paydayDefaultMin: 200, roundTo: [1, 2, 5] },
-  INR: { perPurchaseMax: 500_000, scheduleMax: 500_000, subscriptionMax: 500_000, challengeStepMax: 5_000, challenge365StepMax: 50, challenge365DefaultStep: 1, habitMax: 5_000, weatherMax: 5_000, baselineMax: 50_000_000, paydayDefaultMin: 10_000, roundTo: [10, 50, 100] },
+  USD: { perPurchaseMax: 10_000, scheduleMax: 10_000, subscriptionMax: 10_000, challengeStepMax: 100, challenge365StepMax: 1, challenge365DefaultStep: 0.01, habitMax: 100, weatherMax: 100, baselineMax: 1_000_000, paydayDefaultMin: 200, roundTo: [1, 2, 5], weeklyCapMax: 100_000, floorMax: 1_000_000, splitAmountMax: 1_000_000 },
+  INR: { perPurchaseMax: 500_000, scheduleMax: 500_000, subscriptionMax: 500_000, challengeStepMax: 5_000, challenge365StepMax: 50, challenge365DefaultStep: 1, habitMax: 5_000, weatherMax: 5_000, baselineMax: 50_000_000, paydayDefaultMin: 10_000, roundTo: [10, 50, 100], weeklyCapMax: 5_000_000, floorMax: 50_000_000, splitAmountMax: 50_000_000 },
 };
 export const ruleLimits = (currency: string | null | undefined): RuleLimits => (currency === "INR" ? RULE_LIMITS.INR : RULE_LIMITS.USD);
 
@@ -103,6 +107,11 @@ export const ROUND_TO = RULE_LIMITS.USD.roundTo;
 export const PAYDAY_DEFAULT_MIN = RULE_LIMITS.USD.paydayDefaultMin;
 
 export const MAX_SAVING_RULES = 10;
+/** 0024 round_up multiplier (integer). */
+export const MULTIPLIER_MIN = 1;
+export const MULTIPLIER_MAX = 10;
+/** 0024: pause ranges kept per rule / user (oldest dropped). */
+export const MAX_PAUSE_RANGES = 50;
 export const PAYDAY_MAX_PCT = 50;
 export const PERCENT_PURCHASE_MIN = 0.1;
 export const PERCENT_PURCHASE_MAX = 50;
@@ -141,7 +150,43 @@ export type SavingRuleInput = {
   // 0016 (weather only)
   condition?: WeatherCondition | null;
   threshold?: number | null;
+  // 0024 (round_up only; null/undefined = 1)
+  multiplier?: number | null;
+  // 0024: days the rule was paused (inclusive; `to` null = still paused). An inactive rule
+  // without an open range counts as paused since startsOn.
+  pausedRanges?: readonly PauseRange[];
 };
+
+/** 0024: a paused stretch, both ends inclusive (user dates); `to` null = still paused. */
+export type PauseRange = { from: string; to: string | null };
+
+/** 0024: is `date` inside one of the ranges? */
+export function isPausedOn(ranges: readonly PauseRange[], date: string): boolean {
+  return ranges.some((r) => r.from <= date && (r.to === null || date <= r.to));
+}
+
+/** 0024: the ranges a rule is paused in (an inactive rule with no open range = paused since startsOn). */
+export function rulePauseRanges(rule: SavingRuleInput): PauseRange[] {
+  const ranges = [...(rule.pausedRanges ?? [])];
+  if (rule.active === false && !ranges.some((r) => r.to === null)) ranges.push({ from: rule.startsOn, to: null });
+  return ranges;
+}
+
+/** 0024: the open range's start, or null when not paused. */
+export const pausedSince = (ranges: readonly PauseRange[]): string | null => ranges.find((r) => r.to === null)?.from ?? null;
+
+/**
+ * 0024: pause (open a range from today) or resume (close it yesterday; a range that
+ * would end before it starts, i.e. paused and resumed the same day, is dropped).
+ * No change when already in that state. Keeps the newest MAX_PAUSE_RANGES.
+ */
+export function togglePause(ranges: readonly PauseRange[], paused: boolean, today: string): PauseRange[] {
+  const open = ranges.find((r) => r.to === null);
+  if (paused) return open ? [...ranges] : [...ranges, { from: today, to: null }].slice(-MAX_PAUSE_RANGES);
+  if (!open) return [...ranges];
+  const to = addDays(today, -1);
+  return ranges.flatMap((r) => (r !== open ? [r] : to < r.from ? [] : [{ from: r.from, to }]));
+}
 
 /** 0014: one "I did it" tap on a habit rule (saving_rule_logs). */
 export type HabitLog = { id: string; ruleId: string; loggedOn: string };
@@ -232,7 +277,7 @@ export function ruleEarns(rule: SavingRuleInput, t: Txn, isIncome: boolean, isRe
     case "percent_of_purchase":
       return matchesPurchase(rule, t) ? positive(round2((t.amount * rule.amount) / 100)) : null;
     case "round_up":
-      return isSpendDebit(t) && rule.roundTo ? positive(roundUpGap(t.amount, rule.roundTo)) : null;
+      return isSpendDebit(t) && rule.roundTo ? positive(round2(roundUpGap(t.amount, rule.roundTo) * (rule.multiplier ?? 1))) : null;
     case "payday":
       if (!isIncome) return null;
       if (t.amount < (rule.minAmount ?? paydayDefaultMin)) return null;
@@ -350,6 +395,8 @@ export function cancelledSubscriptionDates(rule: SavingRuleInput, recurring: rea
  * the logic). Newest first, then transaction/hit id, then rule order.
  * `logs` = the habit rules' "I did it" logs (0014; loaded by the caller, any rule's).
  * `weather` = recorded days at the user's weather place (0016; no row = no hit).
+ * `globalPaused` = 0024 "pause all rules" ranges. A hit dated on a day its rule (or
+ * every rule) was paused earns nothing and is dropped here, so every caller agrees.
  */
 export function ruleHits(
   rules: readonly SavingRuleInput[],
@@ -358,6 +405,7 @@ export function ruleHits(
   today: string,
   logs: readonly HabitLog[] = [],
   weather: readonly WeatherDay[] = [],
+  globalPaused: readonly PauseRange[] = [],
 ): RuleHit[] {
   const rows = usable(txns, currency).filter((t) => t.postedOn <= today);
   const income = new Set(incomeTxns(rows).map((t) => t.id));
@@ -403,7 +451,8 @@ export function ruleHits(
     }
   }
   const order = new Map(rules.map((r, i) => [r.id, i]));
-  return out.sort(
+  const paused = new Map(rules.map((r) => [r.id, [...rulePauseRanges(r), ...globalPaused]]));
+  return out.filter((h) => !isPausedOn(paused.get(h.ruleId)!, h.postedOn)).sort(
     (a, b) =>
       b.postedOn.localeCompare(a.postedOn) || (a.transactionId ?? a.hitId).localeCompare(b.transactionId ?? b.hitId) || order.get(a.ruleId)! - order.get(b.ruleId)!,
   );
@@ -418,11 +467,12 @@ export function computeSavingRules(
   frozenWeeks: readonly string[] = [],
   logs: readonly HabitLog[] = [],
   weather: readonly WeatherDay[] = [],
+  globalPaused: readonly PauseRange[] = [],
 ): SavingRulesResult {
   const monday = weekStart(today);
   const stats = new Map<string, RuleStats>();
   for (const r of rules) stats.set(r.id, { hitsThisWeek: 0, earnedThisWeek: 0, hits: 0, earned: 0 });
-  for (const h of ruleHits(rules, txns, currency, today, logs, weather)) {
+  for (const h of ruleHits(rules, txns, currency, today, logs, weather, globalPaused)) {
     const s = stats.get(h.ruleId)!;
     s.hits += 1;
     s.earned += h.amount;
@@ -443,6 +493,49 @@ export function computeSavingRules(
   });
 
   return { stats, owedByGoal, streak: noSpendStreak(txns, currency, today, frozenWeeks) };
+}
+
+// ---------------------------------------------------------------- safety (0024)
+
+export type CappedOwed = { goalId: string; owed: number; capped: number };
+export type WeeklyCapResult = { owedByGoal: CappedOwed[]; capped: number; movedThisWeek: number; capLeft: number | null };
+
+/**
+ * 0024 weekly move cap. movedThisWeek = Σ settled (rules + detected) contributions dated
+ * Monday..today, every goal; capLeft = max(0, cap − movedThisWeek). Goals take from capLeft
+ * in order: owed = min(owed, what's left), capped = the rest. Nothing is dropped: the capped
+ * part stays in the tally (earned − moved) and is owed again once there is room.
+ * cap null (or ≤ 0) = no cap: owed unchanged, capped 0, capLeft null.
+ */
+export function applyWeeklyCap(
+  owedByGoal: ReadonlyArray<{ goalId: string; owed: number }>,
+  settled: readonly SettledContribution[],
+  cap: number | null,
+  today: string,
+): WeeklyCapResult {
+  const monday = weekStart(today);
+  const movedThisWeek = round2(settled.filter((c) => c.contributedOn >= monday && c.contributedOn <= today).reduce((s, c) => s + c.amount, 0));
+  if (cap === null || !(cap > 0)) return { owedByGoal: owedByGoal.map((o) => ({ goalId: o.goalId, owed: o.owed, capped: 0 })), capped: 0, movedThisWeek, capLeft: null };
+  const capLeft = round2(Math.max(0, cap - movedThisWeek));
+  let room = capLeft;
+  const out = owedByGoal.map((o) => {
+    const owed = round2(Math.min(o.owed, room));
+    room = round2(room - owed);
+    return { goalId: o.goalId, owed, capped: round2(o.owed - owed) };
+  });
+  return { owedByGoal: out, capped: round2(out.reduce((s, o) => s + o.capped, 0)), movedThisWeek, capLeft };
+}
+
+export type SkippedReason = "paused" | "low_balance";
+
+/**
+ * 0024: why reminders (nudge email, pushes) skip the user right now. Paused wins.
+ * low_balance needs a floor, a floor account and a stored balance below the floor.
+ */
+export function skippedReason(s: { rulesPaused: boolean; lowBalanceFloor: number | null; floorAccountId: string | null; floorBalance: number | null }): SkippedReason | null {
+  if (s.rulesPaused) return "paused";
+  if (s.lowBalanceFloor !== null && s.floorAccountId !== null && s.floorBalance !== null && s.floorBalance < s.lowBalanceFloor) return "low_balance";
+  return null;
 }
 
 // ---------------------------------------------------------------- streak

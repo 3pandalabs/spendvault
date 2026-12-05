@@ -274,7 +274,7 @@ describe("INR user", () => {
     const r = view.rules.find((x) => x.kind === "round_up")!;
     expect(r.roundTo).toBe(100);
     expect(r.stats).toMatchObject({ hits: 1, earned: 57 });
-    expect(view.owedByGoal).toEqual([{ goalId, owed: 57 }]);
+    expect(view.owedByGoal).toEqual([{ goalId, owed: 57, capped: 0 }]); // 0024 adds capped (0 without a weekly cap)
     // USD still refuses 100.
     const usdGoal = (await inject(bob, "POST", "/goals", { name: "Z", targetAmount: 10 })).json() as Goal;
     expect((await inject(bob, "POST", "/saving-rules", { goalId: usdGoal.id, kind: "round_up", roundTo: 100 })).json().error).toBe("invalid_round_to");

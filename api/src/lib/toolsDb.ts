@@ -7,6 +7,7 @@ import {
   accounts,
   detectedMoveDecisions,
   goalContributions,
+  goalCycles,
   receiptItems,
   receipts,
   refundWatches,
@@ -23,10 +24,15 @@ import { WEATHER_CONDITIONS, type WeatherCondition, type WeatherDay } from "./in
 import { detectMoves, type DetectedMove, type GoalAccountInput } from "./insights/detectedMoves.js";
 import { cardDues, type CardDue, type CardStatementInput } from "./insights/cards.js";
 import { GOAL_TEMPLATES, goalProgress, weeklyPace, type GoalTemplate } from "./insights/goals.js";
+import { BILL_EVERY, CYCLES_SHOWN, goalKindOf, inCycle, MAYBUY_DECISIONS, nextDueOn, type BillEvery, type MaybuyDecision, type Recurrence } from "./insights/goalKinds.js";
 import { detectRecurring } from "./insights/recurring.js";
 import {
+  applyWeeklyCap,
   CANCELLED_LOOKBACK_DAYS,
   computeSavingRules,
+  pausedSince,
+  rulePauseRanges,
+  skippedReason,
   findSubscription,
   freezeTarget,
   noSpendDaysIn,
@@ -35,12 +41,15 @@ import {
   rulesNeedFrom,
   STREAK_WINDOW_DAYS,
   type HabitLog,
+  type PauseRange,
   type RuleCadence,
   type SavingRuleInput,
   type SavingRuleKind,
   type SettledContribution,
 } from "./insights/savingRules.js";
 import { accountLabel, loadTxns } from "./insights/load.js";
+import { lastPayday, parseSplit, splitPlan } from "./insights/paydaySplit.js";
+import { PAYDAY_LOOKBACK_DAYS } from "./insights/period.js";
 import { resolveRefunds, refundStatus, type RefundWatchInput } from "./insights/refunds.js";
 import { addDays, monthOf, round2, usable } from "./insights/util.js";
 import { num, toDbAmount, toNum } from "./money.js";
@@ -121,8 +130,23 @@ export function goalAccountView(g: typeof savingsGoals.$inferSelect) {
   };
 }
 
+/** 0024: a bill goal's recurrence (null for other kinds or a malformed row). */
+export function goalRecurrence(g: typeof savingsGoals.$inferSelect): Recurrence | null {
+  if (goalKindOf(g.kind) !== "bill" || !(BILL_EVERY as readonly string[]).includes(g.recurrenceEvery ?? "")) return null;
+  return { every: g.recurrenceEvery as BillEvery, days: g.recurrenceEvery === "days" ? (g.recurrenceDays ?? 1) : null };
+}
+
+/** 0024: the latest due date any paid cycle covered (null = none paid). */
+export const paidThroughOf = (cycles: ReadonlyArray<{ dueOn: string }>): string | null => cycles.reduce<string | null>((m, c) => (m === null || c.dueOn > m ? c.dueOn : m), null);
+
+/** 0024: a bill's next due date from its anchor and newest paid cycle. */
+export function goalNextDue(g: typeof savingsGoals.$inferSelect, paidThrough: string | null): string | null {
+  const r = goalRecurrence(g);
+  return r && g.dueAnchor ? nextDueOn(g.dueAnchor, r, r.every === "days" ? null : g.dueDay, paidThrough) : null;
+}
+
 export async function loadGoals(userId: string, today: string) {
-  const [goals, contribs] = await Promise.all([
+  const [goals, contribs, cycles] = await Promise.all([
     db.select().from(savingsGoals).where(eq(savingsGoals.userId, userId)).orderBy(asc(savingsGoals.createdAt)),
     db
       .select({ c: goalContributions, contributorName: users.displayName })
@@ -131,6 +155,7 @@ export async function loadGoals(userId: string, today: string) {
       .where(eq(goalContributions.userId, userId))
       .orderBy(desc(goalContributions.contributedOn), desc(goalContributions.createdAt))
       .then((rows) => rows.map((r) => ({ ...r.c, contributorName: r.contributorName }))),
+    db.select().from(goalCycles).where(eq(goalCycles.userId, userId)).orderBy(desc(goalCycles.endedAt)),
   ]);
   // 0015: a household member's contribution names them; "Former member" once their account is gone.
   const contributorOf = (c: { source: string | null; contributorId: string | null; contributorName: string | null }) =>
@@ -138,8 +163,14 @@ export async function loadGoals(userId: string, today: string) {
   const sourceOf = (s: string | null) => contributionSource(s) ?? (s === "member" ? ("member" as const) : null);
   return goals.map((g) => {
     const mine = contribs.filter((c) => c.goalId === g.id);
-    const list = mine.map((c) => ({ amount: num(c.amount), contributedOn: c.contributedOn }));
-    const input = { targetAmount: num(g.targetAmount), targetDate: g.targetDate, contributions: list };
+    const kind = goalKindOf(g.kind);
+    const myCycles = cycles.filter((c) => c.goalId === g.id);
+    const recurrence = goalRecurrence(g);
+    const nextDue = kind === "bill" ? goalNextDue(g, paidThroughOf(myCycles)) : null;
+    // 0024 bill: progress counts the current cycle only, dated by targetDate else nextDueOn.
+    const counted = kind === "bill" ? inCycle(mine, g.cycleStartedAt) : mine;
+    const list = counted.map((c) => ({ amount: num(c.amount), contributedOn: c.contributedOn }));
+    const input = { targetAmount: num(g.targetAmount), targetDate: g.targetDate ?? (kind === "bill" ? nextDue : null), contributions: list };
     return {
       id: g.id,
       name: g.name,
@@ -153,6 +184,20 @@ export async function loadGoals(userId: string, today: string) {
       ...weeklyPace(input, today),
       progress: goalProgress(input, today),
       account: goalAccountView(g),
+      // 0024 goal kinds
+      kind,
+      item: kind === "maybuy" ? (g.item ?? null) : null,
+      decideBy: kind === "maybuy" ? (g.decideBy ?? null) : null,
+      decision: kind === "maybuy" && (MAYBUY_DECISIONS as readonly string[]).includes(g.decision ?? "") ? (g.decision as MaybuyDecision) : null,
+      decidedAt: kind === "maybuy" && g.decidedAt ? g.decidedAt.toISOString() : null,
+      recurrence,
+      dueDay: recurrence && recurrence.every !== "days" ? (g.dueDay ?? null) : null,
+      nextDueOn: nextDue,
+      cycleStartedAt: kind === "bill" && g.cycleStartedAt ? g.cycleStartedAt.toISOString() : null,
+      cycles:
+        kind === "bill"
+          ? myCycles.slice(0, CYCLES_SHOWN).map((c) => ({ startedAt: c.startedAt.toISOString(), endedAt: c.endedAt.toISOString(), dueOn: c.dueOn, saved: num(c.saved) }))
+          : [],
       contributions: mine.slice(0, 50).map((c) => ({
         id: c.id,
         amount: num(c.amount),
@@ -187,9 +232,56 @@ async function savingRuleInputs(exec: DbOrTx, userId: string) {
     maxPerDay: r.kind === "habit" ? (r.maxPerDay ?? 1) : null,
     condition: r.kind === "weather" && (WEATHER_CONDITIONS as readonly string[]).includes(r.condition ?? "") ? (r.condition as WeatherCondition) : null,
     threshold: r.kind === "weather" ? toNum(r.threshold) : null,
+    multiplier: r.kind === "round_up" ? (r.multiplier ?? 1) : null,
+    pausedRanges: pauseRangesOf(r.pausedRanges),
   }));
   return { rows, inputs };
 }
+
+/** 0024: stored jsonb → pause ranges (malformed entries dropped). */
+export function pauseRangesOf(raw: unknown): PauseRange[] {
+  if (!Array.isArray(raw)) return [];
+  const ymd = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  return raw.flatMap((x) => (x && ymd(x.from) && (x.to === null || ymd(x.to)) ? [{ from: x.from as string, to: (x.to as string | null) ?? null }] : []));
+}
+
+/**
+ * 0024 safety settings + the floor account's STORED balance (never a new provider call).
+ * The floor account must still be one of the caller's accounts.
+ */
+export async function loadRuleSafety(exec: DbOrTx, userId: string) {
+  const [u] = await exec
+    .select({ cap: users.weeklyMoveCap, paused: users.rulesPaused, ranges: users.rulesPauseRanges, floor: users.lowBalanceFloor, floorAccountId: users.floorAccountId })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  let floorBalance: number | null = null;
+  let floorBalanceAsOf: string | null = null;
+  if (u?.floorAccountId) {
+    const [a] = await exec
+      .select({ balance: accounts.balance, asOf: accounts.balanceAsOf })
+      .from(accounts)
+      .where(and(eq(accounts.id, u.floorAccountId), eq(accounts.userId, userId)))
+      .limit(1);
+    floorBalance = toNum(a?.balance ?? null);
+    floorBalanceAsOf = a?.asOf ? a.asOf.toISOString() : null;
+  }
+  const pauseRanges = pauseRangesOf(u?.ranges);
+  const settings = {
+    weeklyMoveCap: toNum(u?.cap ?? null),
+    rulesPaused: u?.paused ?? false,
+    lowBalanceFloor: toNum(u?.floor ?? null),
+    floorAccountId: u?.floorAccountId ?? null,
+    floorBalance,
+    floorBalanceAsOf,
+  };
+  // An "all paused" flag without its open range (shouldn't happen) still pauses from today on.
+  return { ...settings, pauseRanges, skippedReason: skippedReason(settings) };
+}
+
+/** Global pause ranges for the matcher: the stored ones, plus an open one if the flag is on without it. */
+const globalPauseRanges = (s: { rulesPaused: boolean; pauseRanges: PauseRange[] }, today: string): PauseRange[] =>
+  s.rulesPaused && !s.pauseRanges.some((r) => r.to === null) ? [...s.pauseRanges, { from: today, to: null }] : s.pauseRanges;
 
 /**
  * 0016: recorded weather days at the caller's CURRENT place (users.weather_lat/lon),
@@ -283,15 +375,42 @@ async function savingRuleTxns(userId: string, currency: string, today: string, i
   return loadTxns(userId, currency, rulesNeedFrom(inputs, today), today);
 }
 
-/** GET /saving-rules body: rules with stats, owed per goal, no-spend streak (+ freezes). Scoped to the caller. */
+/** GET /saving-rules body: rules with stats, owed per goal (weekly cap applied), safety, no-spend streak (+ freezes). Scoped to the caller. */
 export async function loadSavingRules(userId: string, currency: string, today: string) {
-  const [{ rows, inputs }, settled, freezes, logs] = await Promise.all([savingRuleInputs(db, userId), settledContributions(db, userId), streakFreezeState(db, userId, today), habitLogs(db, userId)]);
+  const [{ rows, inputs }, settled, freezes, logs, safety] = await Promise.all([
+    savingRuleInputs(db, userId),
+    settledContributions(db, userId),
+    streakFreezeState(db, userId, today),
+    habitLogs(db, userId),
+    loadRuleSafety(db, userId),
+  ]);
   const [txns, weather] = await Promise.all([savingRuleTxns(userId, currency, today, inputs), userWeatherDays(db, userId, inputs)]);
-  const out = computeSavingRules(inputs, txns, settled, currency, today, freezes.frozenWeeks, logs, weather);
+  const globalPaused = globalPauseRanges(safety, today);
+  const out = computeSavingRules(inputs, txns, settled, currency, today, freezes.frozenWeeks, logs, weather, globalPaused);
+  const cap = applyWeeklyCap(out.owedByGoal, settled, safety.weeklyMoveCap, today);
   return {
     currency,
-    rules: inputs.map((r, i) => ({ ...r, createdAt: rows[i].createdAt.toISOString(), stats: out.stats.get(r.id)! })),
-    owedByGoal: out.owedByGoal,
+    rules: inputs.map(({ pausedRanges: _ranges, ...r }, i) => ({
+      ...r,
+      multiplier: r.kind === "round_up" ? (r.multiplier ?? 1) : null,
+      pausedSince: pausedSince(rulePauseRanges(inputs[i])),
+      createdAt: rows[i].createdAt.toISOString(),
+      stats: out.stats.get(r.id)!,
+    })),
+    owedByGoal: cap.owedByGoal,
+    capped: cap.capped,
+    skippedReason: safety.skippedReason,
+    safety: {
+      weeklyMoveCap: safety.weeklyMoveCap,
+      movedThisWeek: cap.movedThisWeek,
+      capLeft: cap.capLeft,
+      rulesPaused: safety.rulesPaused,
+      pausedSince: safety.rulesPaused ? pausedSince(globalPaused) : null,
+      lowBalanceFloor: safety.lowBalanceFloor,
+      floorAccountId: safety.floorAccountId,
+      floorBalance: safety.floorBalance,
+      floorBalanceAsOf: safety.floorBalanceAsOf,
+    },
     // 0023: a daily repair's missed day counts as discretionary-free too (same shape).
     streak: { ...(freezes.frozenDays.length ? noSpendStreak(txns, currency, today, freezes.frozenWeeks, freezes.frozenDays) : out.streak), freezesLeft: freezes.freezesLeft, frozenWeeks: freezes.frozenWeeks },
   };
@@ -303,17 +422,26 @@ export async function loadSavingRuleHits(userId: string, currency: string, today
   const end = to < today ? to : today;
   if (!inputs.length || from > end) return { currency, from, to, items: [] };
   // Same rows as the stats: spend_less baselines and subscription detection look before `from`.
-  const [txns, logs, weather] = await Promise.all([savingRuleTxns(userId, currency, today, inputs), habitLogs(db, userId), userWeatherDays(db, userId, inputs)]);
-  return { currency, from, to, items: ruleHits(inputs, txns, currency, today, logs, weather).filter((h) => h.postedOn >= from && h.postedOn <= end) };
+  const [txns, logs, weather, safety] = await Promise.all([savingRuleTxns(userId, currency, today, inputs), habitLogs(db, userId), userWeatherDays(db, userId, inputs), loadRuleSafety(db, userId)]);
+  const items = ruleHits(inputs, txns, currency, today, logs, weather, globalPauseRanges(safety, today));
+  return { currency, from, to, items: items.filter((h) => h.postedOn >= from && h.postedOn <= end) };
 }
 
-/** This week's (Monday..today) total across the rules: the PennyVault nudge amount. */
-export async function savingRulesWeekTotal(userId: string, currency: string, today: string): Promise<number> {
+/**
+ * The PennyVault weekly nudge/push amount: this week's (Monday..today) earned total across
+ * the rules, at most capLeft when a weekly cap is set (0024). skippedReason set → the caller
+ * sends nothing.
+ */
+export async function pennyWeekly(userId: string, currency: string, today: string): Promise<{ amount: number; skippedReason: "paused" | "low_balance" | null }> {
+  const safety = await loadRuleSafety(db, userId);
+  if (safety.skippedReason) return { amount: 0, skippedReason: safety.skippedReason };
   const { inputs } = await savingRuleInputs(db, userId);
-  if (!inputs.length) return 0;
+  if (!inputs.length) return { amount: 0, skippedReason: null };
   const r = await loadSavingRules(userId, currency, today);
-  return round2(r.rules.reduce((s, x) => s + x.stats.earnedThisWeek, 0));
+  const earned = round2(r.rules.reduce((s, x) => s + x.stats.earnedThisWeek, 0));
+  return { amount: r.safety.capLeft === null ? earned : round2(Math.min(earned, r.safety.capLeft)), skippedReason: r.skippedReason };
 }
+
 
 /** Total owed across goals (weekly/monthly digest line). */
 export async function savingRulesOwedTotal(userId: string, currency: string, today: string): Promise<number> {
@@ -332,6 +460,8 @@ export async function settleSavingRules(userId: string, goalId: string, currency
   const { inputs } = await savingRuleInputs(db, userId);
   const txns = await savingRuleTxns(userId, currency, today, inputs);
   return db.transaction(async (tx) => {
+    // 0024: the weekly cap spans goals, so settles of one user run one at a time.
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
     const [g] = await tx
       .select({ id: savingsGoals.id })
       .from(savingsGoals)
@@ -339,8 +469,10 @@ export async function settleSavingRules(userId: string, goalId: string, currency
       .for("update");
     if (!g) return null;
     const fresh = await savingRuleInputs(tx, userId);
-    const [settled, logs, weather] = [await settledContributions(tx, userId), await habitLogs(tx, userId), await userWeatherDays(tx, userId, fresh.inputs)];
-    const owed = computeSavingRules(fresh.inputs, txns, settled, currency, today, [], logs, weather).owedByGoal.find((x) => x.goalId === goalId)?.owed ?? 0;
+    const [settled, logs, weather, safety] = [await settledContributions(tx, userId), await habitLogs(tx, userId), await userWeatherDays(tx, userId, fresh.inputs), await loadRuleSafety(tx, userId)];
+    // Same figure GET /saving-rules shows: paused days excluded, weekly cap applied (0024).
+    const raw = computeSavingRules(fresh.inputs, txns, settled, currency, today, [], logs, weather, globalPauseRanges(safety, today)).owedByGoal;
+    const owed = applyWeeklyCap(raw, settled, safety.weeklyMoveCap, today).owedByGoal.find((x) => x.goalId === goalId)?.owed ?? 0;
     if (owed <= 0) return 0;
     await tx.insert(goalContributions).values({ goalId, userId, amount: toDbAmount(owed), contributedOn: today, note: "From saving rules", source: "rules" });
     return owed;
@@ -588,4 +720,47 @@ export async function userBasicsRow(userId: string) {
     .where(and(eq(users.id, userId), isNull(users.deletedAt)))
     .limit(1);
   return u ?? null;
+}
+
+// ---------------------------------------------------------------- PennyVault batch 4A (0024)
+
+/** GET /saving-rules/payday: the latest payday (same detection as the payday rule) + the user's split. Scoped to the caller. */
+export async function loadPaydayView(userId: string, currency: string, today: string) {
+  const [[u], goals, { inputs }, txns] = await Promise.all([
+    db.select({ split: users.paydaySplit }).from(users).where(eq(users.id, userId)).limit(1),
+    db.select({ id: savingsGoals.id }).from(savingsGoals).where(eq(savingsGoals.userId, userId)),
+    savingRuleInputs(db, userId),
+    loadTxns(userId, currency, addDays(today, -PAYDAY_LOOKBACK_DAYS), today),
+  ]);
+  const own = new Set(goals.map((g) => g.id));
+  const lines = parseSplit(u?.split).filter((l) => own.has(l.goalId));
+  const mins = inputs.filter((r) => r.kind === "payday" && r.minAmount !== null).map((r) => r.minAmount!);
+  const payday = lastPayday(txns, currency, today, mins.length ? Math.min(...mins) : null);
+  return { currency, lastPayday: payday, split: splitPlan(lines, payday) };
+}
+
+/**
+ * POST /goals/:id/reset ("I paid it"): closes the bill's current cycle (saved = Σ its
+ * contributions, dueOn = the due date it pays) and starts a new one now. The goal row is
+ * locked; `expectDueOn` guards double taps. Returns an error code or null.
+ */
+export async function resetBillGoal(userId: string, goalId: string, expectDueOn: string | null): Promise<"not_found" | "not_bill" | "already_reset" | null> {
+  return db.transaction(async (tx) => {
+    const [g] = await tx.select().from(savingsGoals).where(and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId))).for("update");
+    if (!g) return "not_found";
+    if (goalKindOf(g.kind) !== "bill" || !goalRecurrence(g)) return "not_bill";
+    const cycles = await tx.select({ dueOn: goalCycles.dueOn }).from(goalCycles).where(and(eq(goalCycles.goalId, g.id), eq(goalCycles.userId, userId)));
+    const dueOn = goalNextDue(g, paidThroughOf(cycles));
+    if (!dueOn) return "not_bill";
+    if (expectDueOn !== null && expectDueOn !== dueOn) return "already_reset";
+    const contribs = await tx
+      .select({ amount: goalContributions.amount, createdAt: goalContributions.createdAt })
+      .from(goalContributions)
+      .where(and(eq(goalContributions.goalId, g.id), eq(goalContributions.userId, userId)));
+    const saved = round2(inCycle(contribs, g.cycleStartedAt).reduce((s, c) => s + num(c.amount), 0));
+    const now = new Date();
+    await tx.insert(goalCycles).values({ goalId: g.id, userId, startedAt: g.cycleStartedAt ?? g.createdAt, endedAt: now, dueOn, saved: toDbAmount(saved) });
+    await tx.update(savingsGoals).set({ cycleStartedAt: now, updatedAt: now }).where(and(eq(savingsGoals.id, g.id), eq(savingsGoals.userId, userId)));
+    return null;
+  });
 }

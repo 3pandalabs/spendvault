@@ -8,7 +8,7 @@ import { users } from "../db/schema.js";
 import { env } from "../env.js";
 import { buildNudgeMail, makeNudgeOffToken, nudgeWeekDue, PENNYVAULT_APP_URL } from "./insights/pennyNudge.js";
 import { sendMail } from "./mailer.js";
-import { savingRulesWeekTotal } from "./toolsDb.js";
+import { loadRuleSafety, pennyWeekly } from "./toolsDb.js";
 import { hourIn, todayFor, userTimeZone } from "./userTime.js";
 
 const log = (msg: string, fields: Record<string, string | number> = {}) => console.log(JSON.stringify({ level: "info", component: "pennyvault-nudge", msg, ...fields }));
@@ -36,13 +36,19 @@ export async function sendPennyNudges(now = new Date()): Promise<number> {
       const today = todayFor(u, now);
       const key = nudgeWeekDue(u, today, hourIn(userTimeZone(u), now));
       if (!key) continue;
+      // 0024: paused / low balance → no nudge, and the week is NOT claimed (a later sweep may still send once it clears).
+      const safety = await loadRuleSafety(db, u.id);
+      if (safety.skippedReason) {
+        log("nudge skipped", { userId: u.id, reason: safety.skippedReason });
+        continue;
+      }
       const claimed = await db
         .update(users)
         .set({ lastPennyvaultNudge: key })
         .where(and(eq(users.id, u.id), eq(users.pennyvaultNudge, true), sql`${users.lastPennyvaultNudge} IS DISTINCT FROM ${key}`))
         .returning({ id: users.id });
       if (!claimed.length) continue;
-      const total = await savingRulesWeekTotal(u.id, u.baseCurrency, today);
+      const { amount: total } = await pennyWeekly(u.id, u.baseCurrency, today);
       if (!(total > 0)) continue;
       const mail = buildNudgeMail(u.email, u.displayName, total, u.baseCurrency, { app: PENNYVAULT_APP_URL, off: nudgeOffUrl(u.id) });
       const res = await sendMail([mail], (msg) => log("mailer", { userId: u.id, detail: msg.slice(0, 120) }));

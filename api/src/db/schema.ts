@@ -85,6 +85,13 @@ export const users = pgTable("users", {
   // 0023 PennyVault reminder timing: last visit (POST /pennyvault/active) + local date of the last daily reminder push.
   lastActiveAt: timestamp("last_active_at", { withTimezone: true }),
   lastPushReminder: text("last_push_reminder"),
+  // 0024 PennyVault safety settings (insights/savingRules.ts applyWeeklyCap / skippedReason) + payday split.
+  weeklyMoveCap: numeric("weekly_move_cap", { precision: 14, scale: 2 }),
+  rulesPaused: boolean("rules_paused").notNull().default(false),
+  rulesPauseRanges: jsonb("rules_pause_ranges").$type<Array<{ from: string; to: string | null }>>().notNull().default([]),
+  lowBalanceFloor: numeric("low_balance_floor", { precision: 14, scale: 2 }),
+  floorAccountId: uuid("floor_account_id").references((): AnyPgColumn => accounts.id, { onDelete: "set null" }),
+  paydaySplit: jsonb("payday_split").$type<Array<{ goalId: string; pct: number | null; amount: number | null }>>().notNull().default([]),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
@@ -517,6 +524,17 @@ export const savingsGoals = pgTable(
     accountLinkedAccountId: uuid("account_linked_account_id").references(() => accounts.id, { onDelete: "set null" }),
     accountSince: date("account_since"),
     shared: boolean("shared").notNull().default(false), // 0015: visible to the owner's household
+    // 0024 goal kinds (insights/goalKinds.ts): standard | maybuy | bill.
+    kind: text("kind").notNull().default("standard"),
+    item: text("item"), // maybuy, plain text ≤ 120
+    decideBy: date("decide_by"), // maybuy
+    decision: text("decision"), // maybuy: bought | passed | waiting
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    recurrenceEvery: text("recurrence_every"), // bill: month | quarter | year | days
+    recurrenceDays: smallint("recurrence_days"), // bill, every = days: 1..366
+    dueDay: smallint("due_day"), // bill, month|quarter|year: 1..31
+    dueAnchor: date("due_anchor"), // bill: the first due date
+    cycleStartedAt: timestamp("cycle_started_at", { withTimezone: true }), // bill: null = since created
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: createdAt(),
   },
@@ -537,6 +555,22 @@ export const goalContributions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("goal_contributions_goal").on(t.goalId, t.contributedOn)],
+);
+
+// 0024 bill fund cycles: one row per "I paid it" (history; contributions are never deleted).
+export const goalCycles = pgTable(
+  "goal_cycles",
+  {
+    id: id(),
+    goalId: uuid("goal_id").notNull().references(() => savingsGoals.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }).notNull(),
+    dueOn: date("due_on").notNull(),
+    saved: numeric("saved", { precision: 14, scale: 2 }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("goal_cycles_goal").on(t.goalId, t.endedAt)],
 );
 
 // 0011 saving rules: a tally owed to a goal (lib/insights/savingRules.ts). No money moves.
@@ -561,6 +595,8 @@ export const savingRules = pgTable(
     maxPerDay: smallint("max_per_day"), // 0014 habit: logs per date (1..10)
     condition: text("condition"), // 0016 weather: rain|snow|temp_above|temp_below
     threshold: numeric("threshold", { precision: 6, scale: 2 }), // 0016 weather temp: °F
+    multiplier: smallint("multiplier"), // 0024 round_up: 1..10 (null = 1)
+    pausedRanges: jsonb("paused_ranges").$type<Array<{ from: string; to: string | null }>>().notNull().default([]), // 0024
     createdAt: createdAt(),
   },
   (t) => [index("saving_rules_user").on(t.userId)],
