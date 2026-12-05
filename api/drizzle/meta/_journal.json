@@ -22,6 +22,7 @@
     { "idx": 17, "version": "7", "when": 1796500013000, "tag": "0017_budget_month_start", "breakpoints": true },
     { "idx": 18, "version": "7", "when": 1796500014000, "tag": "0018_receipt_duplicates", "breakpoints": true },
     { "idx": 19, "version": "7", "when": 1796500015000, "tag": "0019_receipt_item_keys", "breakpoints": true },
-    { "idx": 20, "version": "7", "when": 1796500019000, "tag": "0023_pennyvault_batch4b", "breakpoints": true }
+    { "idx": 20, "version": "7", "when": 1796500019000, "tag": "0023_pennyvault_batch4b", "breakpoints": true },
+    { "idx": 21, "version": "7", "when": 1796500020000, "tag": "0024_pennyvault_batch_4a", "breakpoints": true }
   ]
 }

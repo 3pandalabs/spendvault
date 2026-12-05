@@ -13,9 +13,11 @@ import { askDataFor } from "../lib/ask/db.js";
 import { askClient } from "../lib/ask/client.js";
 import { askSpendVault, MAX_QUESTION_CHARS } from "../lib/ask/run.js";
 import { globalLimiter } from "../plugins/rateLimit.js";
-import { invalid, notFound } from "../lib/errors.js";
+import { DomainError, invalid, notFound } from "../lib/errors.js";
+import { notifyPartnerMaybuyBought } from "../lib/pennyvault/db.js";
 import { num, toDbAmount, toNum } from "../lib/money.js";
-import { loadCardDues, loadGoals, refundWatchViews, syncRefundWatches, userBasicsRow } from "../lib/toolsDb.js";
+import { loadCardDues, loadGoals, refundWatchViews, resetBillGoal, syncRefundWatches, userBasicsRow } from "../lib/toolsDb.js";
+import { billAnchor, BILL_EVERY, checkRecurrence, GOAL_KINDS, goalKindOf, ITEM_MAX, MAYBUY_DECISIONS, type GoalKind, type Recurrence } from "../lib/insights/goalKinds.js";
 import { todayFor } from "../lib/userTime.js";
 import { GOAL_TEMPLATES } from "../lib/insights/goals.js";
 import { planOf, requirePlus } from "../lib/billing/entitlements.js";
@@ -197,8 +199,42 @@ export async function toolRoutes(fastify: FastifyInstance) {
       .strict()
       .nullable()
       .optional(),
+    // 0024 goal kinds (fields another kind uses are ignored)
+    item: z.string().trim().max(ITEM_MAX).nullable().optional(),
+    decideBy: DATE.nullable().optional(),
+    recurrence: z.object({ every: z.enum(BILL_EVERY), days: z.number().int().nullable().optional() }).strict().optional(),
+    dueDay: z.number().int().optional(),
+    firstDueOn: DATE.optional(),
   });
   const emojiOf = (e: string | null | undefined) => (e ? e : null);
+
+  type KindInput = { item?: string | null; decideBy?: string | null; recurrence?: { every: (typeof BILL_EVERY)[number]; days?: number | null }; dueDay?: number; firstDueOn?: string };
+  type GoalRow = typeof savingsGoals.$inferSelect;
+  /**
+   * 0024: kind-specific columns. POST (cur null) sets them all; PATCH sets what was sent
+   * (a bill's anchor is recomputed when recurrence, dueDay or firstDueOn is sent).
+   */
+  const kindColumns = (kind: GoalKind, b: KindInput, today: string, cur: GoalRow | null): Partial<typeof savingsGoals.$inferInsert> => {
+    if (kind === "maybuy") {
+      return {
+        ...(b.item !== undefined || !cur ? { item: b.item ? b.item : null } : {}),
+        ...(b.decideBy !== undefined || !cur ? { decideBy: b.decideBy ?? null } : {}),
+      };
+    }
+    if (kind !== "bill") return {};
+    if (cur && b.recurrence === undefined && b.dueDay === undefined && b.firstDueOn === undefined) return {};
+    const rec: Recurrence | null = b.recurrence
+      ? { every: b.recurrence.every, days: b.recurrence.every === "days" ? (b.recurrence.days ?? null) : null }
+      : cur?.recurrenceEvery
+        ? { every: cur.recurrenceEvery as Recurrence["every"], days: cur.recurrenceDays ?? null }
+        : null;
+    const firstDueOn = b.firstDueOn ?? null;
+    let dueDay: number | null = firstDueOn ? +firstDueOn.slice(8, 10) : (b.dueDay ?? cur?.dueDay ?? null);
+    const err = checkRecurrence(rec, rec?.every === "days" ? null : dueDay, firstDueOn !== null);
+    if (err) throw invalid(err);
+    if (rec!.every === "days") dueDay = null;
+    return { recurrenceEvery: rec!.every, recurrenceDays: rec!.days, dueDay, dueAnchor: billAnchor(rec!, dueDay, today, firstDueOn) };
+  };
 
   type AccountInput = z.infer<typeof goalBody>["account"];
   /**
@@ -225,9 +261,11 @@ export async function toolRoutes(fastify: FastifyInstance) {
     };
   };
 
-  app.post("/goals", { preHandler: requireAuth, schema: { body: goalBody.extend({ startingAmount: money.optional() }) } }, async (req, reply) => {
+  app.post("/goals", { preHandler: requireAuth, schema: { body: goalBody.extend({ startingAmount: money.optional(), kind: z.enum(GOAL_KINDS).optional() }) } }, async (req, reply) => {
     const userId = req.userId!;
     const { today, currency } = await basics(userId);
+    const kind = req.body.kind ?? "standard";
+    const kindCols = kindColumns(kind, req.body, today, null);
     const count = await db.select({ n: sql<number>`count(*)::int` }).from(savingsGoals).where(eq(savingsGoals.userId, userId));
     const plan = await planOf(userId);
     const n = count[0]?.n ?? 0;
@@ -246,6 +284,8 @@ export async function toolRoutes(fastify: FastifyInstance) {
         emoji: emojiOf(req.body.emoji),
         template: req.body.template ?? null,
         ...account,
+        kind,
+        ...kindCols,
       })
       .returning();
     if (req.body.startingAmount && req.body.startingAmount > 0) {
@@ -254,10 +294,19 @@ export async function toolRoutes(fastify: FastifyInstance) {
     return reply.code(201).send(await goalView(userId, g.id, today));
   });
 
-  app.patch("/goals/:id", { preHandler: requireAuth, schema: { params: z.object({ id: UUID }), body: goalBody.extend({ shared: z.boolean() }).partial().strict() } }, async (req) => {
+  app.patch("/goals/:id", { preHandler: requireAuth, schema: { params: z.object({ id: UUID }), body: goalBody.extend({ shared: z.boolean(), kind: z.enum(GOAL_KINDS) }).partial().strict() } }, async (req) => {
     const userId = req.userId!;
     const { today } = await basics(userId);
     const b = req.body;
+    // 0024 goal kinds: the kind is fixed; kind fields are checked against the stored row.
+    let kindCols: Partial<typeof savingsGoals.$inferInsert> = {};
+    if ([b.kind, b.item, b.decideBy, b.recurrence, b.dueDay, b.firstDueOn].some((v) => v !== undefined)) {
+      const [cur] = await db.select().from(savingsGoals).where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, userId))).limit(1);
+      if (!cur) throw notFound();
+      const kind = goalKindOf(cur.kind);
+      if (b.kind !== undefined && b.kind !== kind) throw invalid("kind_fixed");
+      kindCols = kindColumns(kind, b, today, cur);
+    }
     // 0015 shared goals: sharing needs a household (the caller's own goal only: the update below is owner-scoped).
     if (b.shared === true && !(await membershipOf(userId))) {
       const [own] = await db.select({ id: savingsGoals.id }).from(savingsGoals).where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, userId))).limit(1);
@@ -278,6 +327,7 @@ export async function toolRoutes(fastify: FastifyInstance) {
       .update(savingsGoals)
       .set({
         ...account,
+        ...kindCols,
         ...(b.name !== undefined ? { name: b.name } : {}),
         ...(b.targetAmount !== undefined ? { targetAmount: toDbAmount(b.targetAmount) } : {}),
         ...(b.targetDate !== undefined ? { targetDate: b.targetDate } : {}),
@@ -291,6 +341,43 @@ export async function toolRoutes(fastify: FastifyInstance) {
     if (!g) throw notFound();
     return goalView(req.userId!, g.id, today);
   });
+
+  // 0024 maybuy: the user's decision (never a suggestion).
+  app.post(
+    "/goals/:id/decision",
+    { preHandler: requireAuth, schema: { params: z.object({ id: UUID }), body: z.object({ decision: z.enum(MAYBUY_DECISIONS).nullable() }).strict() } },
+    async (req) => {
+      const userId = req.userId!;
+      const { today } = await basics(userId);
+      const [g] = await db.select({ id: savingsGoals.id, kind: savingsGoals.kind, decideBy: savingsGoals.decideBy, decision: savingsGoals.decision }).from(savingsGoals).where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, userId))).limit(1);
+      if (!g) throw notFound();
+      if (goalKindOf(g.kind) !== "maybuy") throw invalid("not_maybuy");
+      const d = req.body.decision;
+      await db
+        .update(savingsGoals)
+        .set({ decision: d, decidedAt: d ? new Date() : null, updatedAt: new Date() })
+        .where(and(eq(savingsGoals.id, g.id), eq(savingsGoals.userId, userId)));
+      // 0023 partner notice: marked "bought" (newly) before its decide-by date. Fire-and-forget, no amounts.
+      if (d === "bought" && g.decision !== "bought" && g.decideBy !== null && today < g.decideBy) void notifyPartnerMaybuyBought(userId);
+      return goalView(userId, g.id, today);
+    },
+  );
+
+  // 0024 bill fund: "I paid it" closes the cycle (history kept) and progress restarts.
+  app.post(
+    "/goals/:id/reset",
+    { preHandler: requireAuth, schema: { params: z.object({ id: UUID }), body: z.object({ dueOn: DATE.optional() }).strict().nullish() } },
+    async (req) => {
+      const userId = req.userId!;
+      const { today } = await basics(userId);
+      const err = await resetBillGoal(userId, req.params.id, req.body?.dueOn ?? null);
+      if (err === "not_found") throw notFound();
+      if (err === "already_reset") throw new DomainError("CONFLICT", "already_reset");
+      if (err) throw invalid(err);
+      req.log.info({ userId, goalId: req.params.id }, "bill goal reset");
+      return goalView(userId, req.params.id, today);
+    },
+  );
 
   app.delete("/goals/:id", { preHandler: requireAuth, schema: { params: z.object({ id: UUID }) } }, async (req, reply) => {
     const del = await db.delete(savingsGoals).where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, req.userId!))).returning({ id: savingsGoals.id });

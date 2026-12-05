@@ -136,6 +136,13 @@ export default function PrivacyPage() {
           contribution. Nothing is recorded unless you confirm, and we never start, move or hold money.
         </p>
         <p>
+          PennyVault safety settings and plans you set are stored with your account: a weekly limit, whether your rules are paused (and the
+          days they were paused), a balance floor and which linked checking account it watches (we only read the balance we already have;
+          we never ask your bank for a new one for this), a round-up multiplier, and your payday split (a percent or amount per goal). For
+          &ldquo;maybe buy&rdquo; goals we store the item you type, your decide-by date and your decision; for bill funds, how often the bill
+          comes due and, each time you mark it paid, when that cycle ran, its due date and what you had saved.
+        </p>
+        <p>
           Weather rules (US only, only if you set one up): we store the place you choose for them, as the city name you enter and its
           location rounded to about 1 km (2 decimal places), plus the rule&apos;s condition and temperature. Once a day our server asks the
           US National Weather Service for the previous day&apos;s observations near that rounded location and keeps the day&apos;s summary

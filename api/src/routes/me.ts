@@ -30,7 +30,10 @@ import { accountLabel } from "../lib/insights/load.js";
 import { categoryLabel } from "../lib/insights/util.js";
 import { num, toDbAmount, toNum } from "../lib/money.js";
 import { clientCount } from "../lib/business/db.js";
-import { goalAccountView } from "../lib/toolsDb.js";
+import { goalAccountView, pauseRangesOf } from "../lib/toolsDb.js";
+import { ruleLimits, togglePause } from "../lib/insights/savingRules.js";
+import { parseSplit } from "../lib/insights/paydaySplit.js";
+import { notifyPartner } from "../lib/pennyvault/db.js";
 import { pushEnabled } from "../lib/push/db.js";
 import { inUsBounds, PLACE_MAX, round2coord } from "../lib/insights/weather.js";
 
@@ -84,7 +87,57 @@ async function meView(u: UserRow) {
     // 0017 budget month: the setting and what it resolves to now (payday may fall back to calendar).
     monthStart: monthStartOf(u.monthStartKind, u.monthStartDay),
     period: await loadPeriodInfo(u.id, u.baseCurrency, todayFor(u), u),
+    // 0024 PennyVault safety settings + payday split (lines of deleted goals dropped).
+    weeklyMoveCap: toNum(u.weeklyMoveCap),
+    rulesPaused: u.rulesPaused,
+    lowBalanceFloor: toNum(u.lowBalanceFloor),
+    floorAccountId: u.floorAccountId ?? null,
+    paydaySplit: await liveSplit(u),
   };
+}
+
+async function liveSplit(u: UserRow) {
+  const lines = parseSplit(u.paydaySplit);
+  if (!lines.length) return [];
+  const own = new Set((await db.select({ id: savingsGoals.id }).from(savingsGoals).where(eq(savingsGoals.userId, u.id))).map((g) => g.id));
+  return lines.filter((l) => own.has(l.goalId));
+}
+
+/**
+ * 0024 safety fields of PATCH /me → columns, or an error reply code. The floor account must be
+ * one of the caller's linked checking accounts (another user's / unknown → 404).
+ */
+async function safetyPatch(
+  u: UserRow,
+  b: { weeklyMoveCap?: number | null; rulesPaused?: boolean; lowBalanceFloor?: number | null; floorAccountId?: string | null },
+): Promise<{ error: string; status: 400 | 404 } | Partial<typeof users.$inferInsert>> {
+  const lim = ruleLimits(u.baseCurrency);
+  const out: Partial<typeof users.$inferInsert> = {};
+  if (b.weeklyMoveCap !== undefined) {
+    if (b.weeklyMoveCap !== null && b.weeklyMoveCap > lim.weeklyCapMax) return { error: "invalid_weekly_cap", status: 400 };
+    out.weeklyMoveCap = b.weeklyMoveCap ? toDbAmount(b.weeklyMoveCap) : null;
+  }
+  if (b.lowBalanceFloor !== undefined) {
+    if (b.lowBalanceFloor !== null && b.lowBalanceFloor > lim.floorMax) return { error: "invalid_floor", status: 400 };
+    out.lowBalanceFloor = b.lowBalanceFloor === null ? null : toDbAmount(b.lowBalanceFloor);
+  }
+  if (b.floorAccountId !== undefined) {
+    if (b.floorAccountId !== null) {
+      const [a] = await db
+        .select({ kind: accounts.kind, subtype: accounts.subtype, connection: accounts.bankConnectionId })
+        .from(accounts)
+        .where(and(eq(accounts.id, b.floorAccountId), eq(accounts.userId, u.id)))
+        .limit(1);
+      if (!a) return { error: "not_found", status: 404 };
+      if (a.kind !== "bank" || a.subtype !== "checking" || !a.connection) return { error: "invalid_floor_account", status: 400 };
+    }
+    out.floorAccountId = b.floorAccountId;
+  }
+  if (b.rulesPaused !== undefined && b.rulesPaused !== u.rulesPaused) {
+    out.rulesPaused = b.rulesPaused;
+    out.rulesPauseRanges = togglePause(pauseRangesOf(u.rulesPauseRanges), b.rulesPaused, todayFor(u));
+  }
+  return out;
 }
 
 async function householdSummary(userId: string) {
@@ -155,16 +208,31 @@ export async function meRoutes(fastify: FastifyInstance) {
               z.object({ kind: z.literal("day"), day: z.number().int().min(1).max(MAX_START_DAY) }).strict(),
               z.object({ kind: z.literal("payday") }).strict(),
             ]),
+            // 0024 PennyVault safety settings (ROUTES.md "Safety settings")
+            weeklyMoveCap: z.number().finite().min(0).nullable(),
+            rulesPaused: z.boolean(),
+            lowBalanceFloor: z.number().finite().min(0).nullable(),
+            floorAccountId: z.string().uuid().nullable(),
           })
           .partial()
           .strict(),
       },
     },
     async (req, reply) => {
-      const { monthlyBudget, businessName, weatherLocation, monthStart, ...rest } = req.body;
+      const { monthlyBudget, businessName, weatherLocation, monthStart, weeklyMoveCap, rulesPaused, lowBalanceFloor, floorAccountId, ...rest } = req.body;
       if (weatherLocation && !inUsBounds(round2coord(weatherLocation.lat), round2coord(weatherLocation.lon))) return reply.code(400).send({ error: "unsupported_location", code: "VALIDATION" });
+      let safety: Partial<typeof users.$inferInsert> = {};
+      if (weeklyMoveCap !== undefined || rulesPaused !== undefined || lowBalanceFloor !== undefined || floorAccountId !== undefined) {
+        const cur = await loadUser(req.userId!);
+        if (!cur) return reply.code(401).send({ error: "not_authenticated" });
+        // Limits follow the currency this same PATCH may set.
+        const res = await safetyPatch({ ...cur, baseCurrency: rest.baseCurrency ?? cur.baseCurrency, timezone: rest.timezone !== undefined ? rest.timezone : cur.timezone }, { weeklyMoveCap, rulesPaused, lowBalanceFloor, floorAccountId });
+        if ("error" in res) return reply.code(res.status).send({ error: res.error, code: res.status === 404 ? "NOT_FOUND" : "VALIDATION" });
+        safety = res;
+      }
       const patch = {
         ...rest,
+        ...safety,
         ...(weatherLocation !== undefined
           ? weatherLocation === null
             ? { weatherLat: null, weatherLon: null, weatherPlace: null }
@@ -183,6 +251,8 @@ export async function meRoutes(fastify: FastifyInstance) {
               .returning()
           : [await loadUser(req.userId!)];
       if (!u) return reply.code(401).send({ error: "not_authenticated" });
+      // 0023 partner notice (no amounts; ≤ 1 per day; never fails this request) when ALL rules get paused.
+      if (safety.rulesPaused === true) void notifyPartner(u.id, "rules_paused");
       return meView(u);
     },
   );
@@ -268,9 +338,16 @@ export async function meRoutes(fastify: FastifyInstance) {
         targetDate: g.targetDate,
         currency: g.currency,
         account: goalAccountView(g),
+        // 0024 goal kinds
+        kind: g.kind,
+        item: g.item ?? null,
+        decideBy: g.decideBy ?? null,
+        decision: g.decision ?? null,
+        recurrence: g.recurrenceEvery ? { every: g.recurrenceEvery, days: g.recurrenceDays ?? null } : null,
+        dueDay: g.dueDay ?? null,
         contributions: contribRows.filter((c) => c.goalId === g.id).map((c) => ({ amount: num(c.amount), contributedOn: c.contributedOn, note: c.note, source: c.source })),
       })),
-      savingRules: savingRuleRows.map((r) => ({ goalId: r.goalId, kind: r.kind, match: r.match, category: r.category, minAmount: toNum(r.minAmount), amount: num(r.amount), active: r.active, startsOn: r.startsOn, maxPerDay: r.maxPerDay ?? null, condition: r.condition ?? null, threshold: toNum(r.threshold) })),
+      savingRules: savingRuleRows.map((r) => ({ goalId: r.goalId, kind: r.kind, match: r.match, category: r.category, minAmount: toNum(r.minAmount), amount: num(r.amount), active: r.active, startsOn: r.startsOn, maxPerDay: r.maxPerDay ?? null, condition: r.condition ?? null, threshold: toNum(r.threshold), multiplier: r.multiplier ?? null, pausedRanges: pauseRangesOf(r.pausedRanges) })),
       habitLogs: habitLogRows.map((l) => ({ ruleId: l.ruleId, date: l.loggedOn })),
       detectedMoveDecisions: decisionRows.map((d) => ({ moveId: d.moveId, goalId: d.goalId, decision: d.decision, amount: num(d.amount), transactionIds: d.transactionIds, createdAt: d.createdAt.toISOString() })),
       categoryRules: ruleRows.map((r) => ({ merchant: r.merchant, category: r.category })),

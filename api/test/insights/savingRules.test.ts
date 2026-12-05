@@ -87,7 +87,8 @@ describe("saving rules: owed", () => {
   ];
   const rules = [
     rule({ id: "a", goalId: "g1", match: "doordash", amount: 3 }),
-    rule({ id: "b", goalId: "g1", category: "shopping", amount: 5, active: false, startsOn: "2026-11-05" }),
+    // Paused after its hit (0024: what it earned before the pause stays; paused days earn nothing).
+    rule({ id: "b", goalId: "g1", category: "shopping", amount: 5, active: false, startsOn: "2026-11-05", pausedRanges: [{ from: "2026-11-15", to: null }] }),
     rule({ id: "c", goalId: "g2", match: "target", amount: 1 }),
   ];
   it("owed = earned by the goal's rules minus rule contributions since the earliest start, floored at 0", () => {

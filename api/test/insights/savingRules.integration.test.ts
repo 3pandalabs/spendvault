@@ -111,7 +111,7 @@ describe("saving rules routes", () => {
     expect(b.rules).toHaveLength(1);
     ruleId = b.rules[0].id;
     expect(b.rules[0].stats).toMatchObject({ hits: 1, earned: 3 });
-    expect(b.owedByGoal).toEqual([{ goalId: aliceGoal, owed: 3 }]);
+    expect(b.owedByGoal).toEqual([{ goalId: aliceGoal, owed: 3, capped: 0 }]); // 0024 adds capped (0 without a weekly cap)
   });
 
   it("validates kind-specific fields", async () => {
@@ -299,7 +299,7 @@ describe("0013: new rule kinds, goal pace, streak freeze", () => {
     expect(hits.items.map((i: { kind: string }) => i.kind).sort()).toEqual(["challenge_52", "schedule"]);
 
     const view = (await app.inject({ method: "GET", url: "/saving-rules", headers: carol.auth })).json();
-    expect(view.owedByGoal).toEqual([{ goalId, owed: 6 }]);
+    expect(view.owedByGoal).toEqual([{ goalId, owed: 6, capped: 0 }]); // 0024 adds capped (0 without a weekly cap)
   });
 
   it("patch re-checks the merged rule", async () => {

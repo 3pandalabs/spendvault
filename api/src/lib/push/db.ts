@@ -6,7 +6,7 @@ import { db } from "../../db/index.js";
 import { pushSubscriptions, users } from "../../db/schema.js";
 import { env } from "../../env.js";
 import { nudgeWeekDue } from "../insights/pennyNudge.js";
-import { loadStreakState, savingRulesWeekTotal } from "../toolsDb.js";
+import { loadRuleSafety, loadStreakState, pennyWeekly } from "../toolsDb.js";
 import { hourIn, todayFor, userTimeZone } from "../userTime.js";
 import { STREAK_PUSH_LOCAL_HOUR, streakAtRisk, streakPushPayload, weeklyPushPayload, type PushPayload } from "./copy.js";
 import { postPush } from "./transport.js";
@@ -121,6 +121,8 @@ export async function sendPennyPushes(now: Date = new Date()): Promise<number> {
   let sent = 0;
   for (const u of rows) {
     try {
+      // 0024: paused / low balance → no sweep push at all (nothing claimed).
+      if ((await loadRuleSafety(db, u.id)).skippedReason) continue;
       const today = todayFor(u, now);
       const hour = hourIn(userTimeZone(u), now);
       const week = nudgeWeekDue({ pennyvaultNudge: true, lastPennyvaultNudge: u.lastPushWeekly }, today, hour);
@@ -131,7 +133,7 @@ export async function sendPennyPushes(now: Date = new Date()): Promise<number> {
           .where(and(eq(users.id, u.id), eq(users.pennyvaultPush, true), sql`${users.lastPushWeekly} IS DISTINCT FROM ${week}`))
           .returning({ id: users.id });
         if (claimed.length) {
-          const total = await savingRulesWeekTotal(u.id, u.baseCurrency, today);
+          const { amount: total } = await pennyWeekly(u.id, u.baseCurrency, today);
           if (total > 0) sent += (await pushToUser(u.id, weeklyPushPayload(total, u.baseCurrency), now)).sent;
         }
       }

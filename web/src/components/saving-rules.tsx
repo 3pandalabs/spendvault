@@ -95,6 +95,17 @@ export function SavingRulesPanel({ goals, onSettled }: { goals: Goal[]; onSettle
             </div>
           ))}
 
+          {d.capped ? (
+            <p className="text-sm text-fg-muted">
+              {moneyExact(d.capped, cur)} is over your weekly limit and carries over to next week.
+            </p>
+          ) : null}
+          {d.skippedReason === "paused" ? (
+            <p className="text-sm text-fg-muted">All saving rules are paused: nothing new is added and reminders are off.</p>
+          ) : d.skippedReason === "low_balance" ? (
+            <p className="text-sm text-fg-muted">Reminders are off while your checking balance is under the floor you set. Your rules keep counting.</p>
+          ) : null}
+
           {adding ? <AddRule goals={goals} cur={cur} onCancel={() => setAdding(false)} onSaved={(next) => { set(next); setAdding(false); }} /> : null}
 
           {d.rules.length ? (
