@@ -356,6 +356,8 @@ export async function toolRoutes(fastify: FastifyInstance) {
         .update(savingsGoals)
         .set({ decision: d, decidedAt: d ? new Date() : null, updatedAt: new Date() })
         .where(and(eq(savingsGoals.id, g.id), eq(savingsGoals.userId, userId)));
+      // TODO(batch 4B, PR #48): when d === "bought" and (decideBy is null or today <= decideBy... per 4B: "before its decideBy"),
+      // call notifyPartnerMaybuyBought(userId) from lib/pennyvault/db.ts fire-and-forget (never awaited, errors swallowed).
       return goalView(userId, g.id, today);
     },
   );
