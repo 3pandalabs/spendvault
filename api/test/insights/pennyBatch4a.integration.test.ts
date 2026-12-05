@@ -29,6 +29,16 @@ vi.mock("../../src/lib/mailer.js", async (importOriginal) => {
   };
 });
 
+const partner = vi.hoisted(() => ({ calls: [] as Array<[string, string]> }));
+vi.mock("../../src/lib/pennyvault/db.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../../src/lib/pennyvault/db.js")>();
+  return {
+    ...orig,
+    notifyPartner: vi.fn(async (userId: string, event: string) => (partner.calls.push([userId, event]), true)),
+    notifyPartnerMaybuyBought: vi.fn(async (userId: string) => (partner.calls.push([userId, "maybuy_bought_early"]), true)),
+  };
+});
+
 vi.mock("../../src/db/index.js", async () => {
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
@@ -192,8 +202,10 @@ describe("cap, floor, paused on GET /saving-rules + settle", () => {
   it("low balance: stored balance below the floor → skippedReason low_balance; paused wins", async () => {
     await db.update(accounts).set({ balance: "200.00" }).where(eq(accounts.id, checking));
     expect((await view(alice)).skippedReason).toBe("low_balance");
+    partner.calls.length = 0;
     const p = await call(alice, "PATCH", "/me", { rulesPaused: true });
     expect(p.json().rulesPaused).toBe(true);
+    expect(partner.calls).toEqual([[alice.id, "rules_paused"]]); // 0023 partner notice
     const v = await view(alice);
     expect(v.skippedReason).toBe("paused");
     expect(v.safety.pausedSince).toBe(today);
@@ -254,6 +266,12 @@ describe("goal kinds", () => {
     expect(d.decision).toBe("waiting");
     expect(typeof d.decidedAt).toBe("string");
     expect((await call(alice, "POST", `/goals/${g.id}/decision`, { decision: null })).json()).toMatchObject({ decision: null, decidedAt: null });
+    // Bought before decideBy → one partner notice (0023); again "bought" → none.
+    partner.calls.length = 0;
+    expect((await call(alice, "POST", `/goals/${g.id}/decision`, { decision: "bought" })).json().decision).toBe("bought");
+    await call(alice, "POST", `/goals/${g.id}/decision`, { decision: "bought" });
+    expect(partner.calls).toEqual([[alice.id, "maybuy_bought_early"]]);
+    await call(alice, "POST", `/goals/${g.id}/decision`, { decision: null });
     expect((await call(alice, "POST", `/goals/${g.id}/decision`, { decision: "maybe" })).statusCode).toBe(400);
     expect((await call(bob, "POST", `/goals/${g.id}/decision`, { decision: "bought" })).statusCode).toBe(404);
     expect((await call(alice, "PATCH", `/goals/${g.id}`, { kind: "bill" })).json().error).toBe("kind_fixed");

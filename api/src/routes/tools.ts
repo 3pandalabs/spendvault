@@ -14,6 +14,7 @@ import { askClient } from "../lib/ask/client.js";
 import { askSpendVault, MAX_QUESTION_CHARS } from "../lib/ask/run.js";
 import { globalLimiter } from "../plugins/rateLimit.js";
 import { DomainError, invalid, notFound } from "../lib/errors.js";
+import { notifyPartnerMaybuyBought } from "../lib/pennyvault/db.js";
 import { num, toDbAmount, toNum } from "../lib/money.js";
 import { loadCardDues, loadGoals, refundWatchViews, resetBillGoal, syncRefundWatches, userBasicsRow } from "../lib/toolsDb.js";
 import { billAnchor, BILL_EVERY, checkRecurrence, GOAL_KINDS, goalKindOf, ITEM_MAX, MAYBUY_DECISIONS, type GoalKind, type Recurrence } from "../lib/insights/goalKinds.js";
@@ -348,7 +349,7 @@ export async function toolRoutes(fastify: FastifyInstance) {
     async (req) => {
       const userId = req.userId!;
       const { today } = await basics(userId);
-      const [g] = await db.select({ id: savingsGoals.id, kind: savingsGoals.kind }).from(savingsGoals).where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, userId))).limit(1);
+      const [g] = await db.select({ id: savingsGoals.id, kind: savingsGoals.kind, decideBy: savingsGoals.decideBy, decision: savingsGoals.decision }).from(savingsGoals).where(and(eq(savingsGoals.id, req.params.id), eq(savingsGoals.userId, userId))).limit(1);
       if (!g) throw notFound();
       if (goalKindOf(g.kind) !== "maybuy") throw invalid("not_maybuy");
       const d = req.body.decision;
@@ -356,8 +357,8 @@ export async function toolRoutes(fastify: FastifyInstance) {
         .update(savingsGoals)
         .set({ decision: d, decidedAt: d ? new Date() : null, updatedAt: new Date() })
         .where(and(eq(savingsGoals.id, g.id), eq(savingsGoals.userId, userId)));
-      // TODO(batch 4B, PR #48): when d === "bought" and (decideBy is null or today <= decideBy... per 4B: "before its decideBy"),
-      // call notifyPartnerMaybuyBought(userId) from lib/pennyvault/db.ts fire-and-forget (never awaited, errors swallowed).
+      // 0023 partner notice: marked "bought" (newly) before its decide-by date. Fire-and-forget, no amounts.
+      if (d === "bought" && g.decision !== "bought" && g.decideBy !== null && today < g.decideBy) void notifyPartnerMaybuyBought(userId);
       return goalView(userId, g.id, today);
     },
   );
