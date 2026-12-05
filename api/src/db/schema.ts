@@ -8,6 +8,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -81,6 +82,9 @@ export const users = pgTable("users", {
   // 0017: budget month start (lib/insights/period.ts): calendar | day (month_start_day 1..28) | payday.
   monthStartKind: text("month_start_kind").notNull().default("calendar"),
   monthStartDay: smallint("month_start_day"),
+  // 0023 PennyVault reminder timing: last visit (POST /pennyvault/active) + local date of the last daily reminder push.
+  lastActiveAt: timestamp("last_active_at", { withTimezone: true }),
+  lastPushReminder: text("last_push_reminder"),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
@@ -618,9 +622,13 @@ export const streakFreezes = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     month: text("month").notNull(), // YYYY-MM (the user's month when used)
     weekStart: date("week_start").notNull(),
+    // 0023: monthly (one per month) | earned (milestones) | repair (win-back; `streak`, and `day` for daily)
+    source: text("source").notNull().default("monthly"),
+    streak: text("streak"), // repair only: daily | weekly
+    day: date("day"), // daily repair: the one missed day it covers
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("streak_freezes_user_month").on(t.userId, t.month)],
+  (t) => [uniqueIndex("streak_freezes_user_month_monthly").on(t.userId, t.month).where(sql`"source" = 'monthly'`), index("streak_freezes_user").on(t.userId)],
 );
 
 // Ask SpendVault token usage (never the question or the answer).
@@ -828,4 +836,71 @@ export const challengeMembers = pgTable(
     uniqueIndex("challenge_members_challenge_user").on(t.challengeId, t.userId),
     uniqueIndex("challenge_members_token").on(t.tokenHash),
   ],
+);
+
+// 0023 PennyVault batch 4B (lib/pennyvault/*). Nothing here is shown to another person with an amount.
+export const pennyvaultState = pgTable("pennyvault_state", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  doc: jsonb("doc").notNull().default(sql`'{}'::jsonb`),
+  version: integer("version").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const pennyvaultStreakBreaks = pgTable(
+  "pennyvault_streak_breaks",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    streak: text("streak").notNull(), // daily | weekly
+    missed: text("missed").notNull(), // the missed day, or the missed week's Monday
+    previousLength: integer("previous_length").notNull(),
+    brokenAt: timestamp("broken_at", { withTimezone: true }).notNull().defaultNow(),
+    repairedAt: timestamp("repaired_at", { withTimezone: true }),
+    partnerNotifiedAt: timestamp("partner_notified_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("pennyvault_streak_breaks_unique").on(t.userId, t.streak, t.missed)],
+);
+
+export const pennyvaultMilestones = pgTable(
+  "pennyvault_milestones",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    tier: text("tier").notNull(),
+    grantedFreeze: boolean("granted_freeze").notNull().default(false),
+    reachedAt: timestamp("reached_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.tier] })],
+);
+
+export const pennyvaultPartners = pgTable(
+  "pennyvault_partners",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }), // the person being supported
+    email: text("email").notNull(), // the partner's address (normalized)
+    partnerUserId: uuid("partner_user_id").references(() => users.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("invited"), // invited | active
+    tokenHash: text("token_hash"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    lastPausedNotice: text("last_paused_notice"), // owner-local date
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("pennyvault_partners_user").on(t.userId), uniqueIndex("pennyvault_partners_token").on(t.tokenHash), index("pennyvault_partners_partner").on(t.partnerUserId)],
+);
+
+export const pennyvaultFriends = pgTable(
+  "pennyvault_friends",
+  {
+    id: id(),
+    inviterId: uuid("inviter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    friendId: uuid("friend_id").references(() => users.id, { onDelete: "cascade" }),
+    invitedEmail: text("invited_email").notNull(),
+    status: text("status").notNull().default("invited"), // invited | active
+    tokenHash: text("token_hash"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("pennyvault_friends_inviter").on(t.inviterId), index("pennyvault_friends_friend").on(t.friendId), uniqueIndex("pennyvault_friends_token").on(t.tokenHash)],
 );

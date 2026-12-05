@@ -221,11 +221,17 @@ async function habitLogs(exec: DbOrTx, userId: string): Promise<HabitLog[]> {
 
 /** Mondays of the caller's frozen weeks in the streak window (newest first) and whether this month's freeze is left. */
 async function streakFreezeState(exec: DbOrTx, userId: string, today: string) {
-  const rows = await exec.select({ month: streakFreezes.month, weekStart: streakFreezes.weekStart }).from(streakFreezes).where(eq(streakFreezes.userId, userId));
+  const rows = await exec
+    .select({ month: streakFreezes.month, weekStart: streakFreezes.weekStart, source: streakFreezes.source, streak: streakFreezes.streak, day: streakFreezes.day })
+    .from(streakFreezes)
+    .where(eq(streakFreezes.userId, userId));
   const windowStart = addDays(today, -STREAK_WINDOW_DAYS - 6);
-  const frozenWeeks = [...new Set(rows.map((r) => r.weekStart).filter((w) => w >= windowStart))].sort().reverse();
-  const freezesLeft: 0 | 1 = rows.some((r) => r.month === monthOf(today)) ? 0 : 1;
-  return { frozenWeeks, freezesLeft };
+  // Monthly (0013) + earned (0023) freezes cover a whole week; repairs (0023) are per streak.
+  const weekRows = rows.filter((r) => r.source !== "repair");
+  const frozenWeeks = [...new Set(weekRows.map((r) => r.weekStart).filter((w) => w >= windowStart))].sort().reverse();
+  const frozenDays = rows.filter((r) => r.source === "repair" && r.streak === "daily" && r.day).map((r) => r.day!);
+  const freezesLeft: 0 | 1 = rows.some((r) => r.source === "monthly" && r.month === monthOf(today)) ? 0 : 1;
+  return { frozenWeeks, frozenDays, freezesLeft };
 }
 
 /**
@@ -249,7 +255,7 @@ export async function useStreakFreeze(userId: string, currency: string, today: s
  */
 export async function loadStreakState(userId: string, currency: string, today: string) {
   const [txns, freezes] = await Promise.all([loadTxns(userId, currency, addDays(today, -STREAK_WINDOW_DAYS), today), streakFreezeState(db, userId, today)]);
-  return { streak: noSpendStreak(txns, currency, today, freezes.frozenWeeks), txns };
+  return { streak: noSpendStreak(txns, currency, today, freezes.frozenWeeks, freezes.frozenDays), txns };
 }
 
 /** 0015 friend challenges: discretionary-free days in [from, to] (streak definition). Scoped to the caller. */
@@ -286,7 +292,8 @@ export async function loadSavingRules(userId: string, currency: string, today: s
     currency,
     rules: inputs.map((r, i) => ({ ...r, createdAt: rows[i].createdAt.toISOString(), stats: out.stats.get(r.id)! })),
     owedByGoal: out.owedByGoal,
-    streak: { ...out.streak, freezesLeft: freezes.freezesLeft, frozenWeeks: freezes.frozenWeeks },
+    // 0023: a daily repair's missed day counts as discretionary-free too (same shape).
+    streak: { ...(freezes.frozenDays.length ? noSpendStreak(txns, currency, today, freezes.frozenWeeks, freezes.frozenDays) : out.streak), freezesLeft: freezes.freezesLeft, frozenWeeks: freezes.frozenWeeks },
   };
 }
 

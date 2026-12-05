@@ -42,6 +42,7 @@ import {
   userBasicsRow,
 } from "../lib/toolsDb.js";
 import { addDays, daysBetween } from "../lib/insights/util.js";
+import { notifyPartner } from "../lib/pennyvault/db.js";
 import { todayFor } from "../lib/userTime.js";
 
 const UUID = z.string().uuid();
@@ -283,6 +284,8 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
         .update(savingRules)
         .set({ ...(b.active !== undefined ? { active: b.active } : {}), ...dbFields(merged) })
         .where(and(eq(savingRules.id, r.id), eq(savingRules.userId, userId)));
+      // 0023: tell the accountability partner (no amounts; ≤ 1 per day; never fails this request).
+      if (b.active === false && r.active) void notifyPartner(userId, "rules_paused");
       return view(userId);
     },
   );
