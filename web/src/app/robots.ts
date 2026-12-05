@@ -14,6 +14,7 @@ export default function robots(): MetadataRoute.Robots {
           "/transactions",
           "/alerts",
           "/savings",
+          "/cards",
           "/documents",
           "/setup",
           "/settings",

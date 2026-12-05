@@ -17,6 +17,10 @@ import { detectRecurring } from "../lib/insights/recurring.js";
 import { computeSafeToSpend, pendingSpend } from "../lib/insights/safeToSpend.js";
 import { toNum } from "../lib/money.js";
 import { computeSavings } from "../lib/insights/savings.js";
+import { computeCardRewards, missedRewardTips } from "../lib/insights/cardRewards.js";
+import { loadRewardCards } from "../lib/cardRewardsDb.js";
+import { planOf } from "../lib/billing/entitlements.js";
+import { hasFeature } from "../lib/plan.js";
 import { loadItemizedTxns, receiptCounts, receiptSplits } from "../lib/receipts/db.js";
 import { summarizeItemized } from "../lib/receipts/split.js";
 import { recomputeAlertsForUser } from "../lib/insights/sweep.js";
@@ -209,7 +213,16 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
   app.get("/savings", { preHandler: requireAuth }, async (req) => {
     const userId = req.userId!;
     const { currency, today } = await userBasics(userId);
-    const [txns, checking] = await Promise.all([loadTxns(userId, currency, addDays(today, -400)), loadCheckingBalances(userId, currency)]);
-    return computeSavings({ txns, currency, today, checking });
+    const [txns, checking, history] = await Promise.all([
+      loadTxns(userId, currency, addDays(today, -400)),
+      loadCheckingBalances(userId, currency),
+      planOf(userId).then((p) => hasFeature(p, "card_rewards_history")),
+    ]);
+    // 0025: missed card-reward tips are Plus (`card_rewards_history`), like the missed list on GET /cards/rewards.
+    const cards = history ? await loadRewardCards(userId) : [];
+    const cardTips = cards.some((c) => c.profile)
+      ? missedRewardTips(computeCardRewards({ cards, txns, currency, today, includeMissed: true }).missed, currency)
+      : [];
+    return computeSavings({ txns, currency, today, checking, cardTips });
   });
 }

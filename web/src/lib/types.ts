@@ -99,7 +99,7 @@ export type FixedVariable = {
 };
 
 export type Plan = "free" | "plus";
-export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals" | "bank_sync";
+export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals" | "bank_sync" | "card_rewards_history";
 export type BillingState = {
   enabled: boolean;
   status: string | null;
@@ -640,6 +640,77 @@ export type CardDue = {
   paidSinceStatement: number;
   status: CardDueStatus;
 };
+
+// ---- 0025: card rewards (ROUTES.md "Card rewards"): the user's OWN cards only ----
+
+export type RewardUnit = "cashback" | "points";
+
+export type RewardProfile = {
+  accountId: string;
+  catalogKey: string | null;
+  name: string;
+  rewardUnit: RewardUnit;
+  baseRate: number;
+  categoryRates: Partial<Record<string, number>>;
+  merchantRates: Array<{ label: string; rate: number }>;
+  pointValueCents: number;
+  annualFee: number | null;
+  notes: string[];
+  asOf: string | null;
+};
+
+export type CardCatalogEntry = Omit<RewardProfile, "accountId" | "catalogKey" | "asOf"> & { key: string; issuer: string; institutionKey: string | null };
+
+export type CardCatalog = { asOf: string; items: CardCatalogEntry[]; categories: Array<{ key: string; label: string }> };
+
+export type CardRewardsCard = {
+  accountId: string;
+  label: string;
+  institutionKey: string | null;
+  profile: RewardProfile | null;
+  suggestedCatalogKey: string | null;
+  spend: number;
+  monthlySpend: number;
+  monthlyRewards: number | null;
+  effectivePct: number | null;
+  annualRewards: number | null;
+  annualFee: number | null;
+  annualNet: number | null;
+};
+
+export type MissedReward = {
+  category: string;
+  label: string;
+  fromAccountId: string;
+  fromLabel: string;
+  toAccountId: string;
+  toLabel: string;
+  spend: number;
+  earned: number;
+  couldEarn: number;
+  fromPct: number;
+  toPct: number;
+  missed: number;
+  monthlyMissed: number;
+};
+
+export type CardRewards = {
+  asOf: string;
+  currency: string;
+  windowDays: number;
+  windowFrom: string;
+  months: number;
+  cards: CardRewardsCard[];
+  bestByCategory: Array<{ category: string; label: string; accountId: string; cardLabel: string; ratePct: number; tie: boolean; monthlySpend: number }>;
+  missed: { monthly: number; total: number; items: MissedReward[] } | null;
+  missedLocked: boolean;
+  flatExample: { ratePct: number; monthly: number; currentMonthly: number; difference: number } | null;
+  note: string;
+};
+
+export type RewardProfileInput =
+  | { catalogKey: string; pointValueCents?: number; annualFee?: number | null }
+  | { catalogKey: null; rewardUnit: RewardUnit; baseRate: number; categoryRates: Partial<Record<string, number>>; pointValueCents?: number; annualFee?: number | null };
 
 export type RefundWatch = {
   id: string;

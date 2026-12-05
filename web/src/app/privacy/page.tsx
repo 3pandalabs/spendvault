@@ -215,6 +215,12 @@ export default function PrivacyPage() {
           hold (your average spending, net worth, card balances and goals). If you press &ldquo;Save these numbers&rdquo;, we store those
           inputs for that calculator until you remove them or delete your account.
         </p>
+        <H3>Card rewards (only if you set them)</H3>
+        <p>
+          For each of your credit cards you can pick the card from our built-in list or type its reward rates. We store that choice (the
+          card name or your rates, point value and annual fee) until you remove it or delete your account. The estimates are worked out on
+          our server from transactions you already gave us; nothing is sent to card issuers or anyone else, and there are no referral links.
+        </p>
         <H3>SpendVault Plus (only if you subscribe)</H3>
         <p>
           If you buy SpendVault Plus, Stripe handles the payment: we never see or store your card number. We store your Stripe customer and

@@ -57,7 +57,7 @@ export function DueBanner({ dues }: { dues: CardDue[] }) {
   );
 }
 
-export function CardsPanel() {
+export function CardsPanel({ rewardsLink = true }: { rewardsLink?: boolean }) {
   const cards = useAsync(getCards, "cards");
   const items = cards.data?.items ?? [];
   if (!items.length) return null;
@@ -65,9 +65,16 @@ export function CardsPanel() {
     <Panel className="spa-in" style={delay(0.05)}>
       <PanelTitle
         aside={
+          <span className="inline-flex items-center gap-3">
+            {rewardsLink ? (
+              <Link href="/cards" className="text-sm text-accent-strong hover:underline">
+                Rewards
+              </Link>
+            ) : null}
           <InfoTip label="About utilization">
             Utilization is your statement balance divided by the credit limit. Keeping it under about 30% is generally better for credit scores. Reminders come 5 days and 1 day before each due date.
           </InfoTip>
+          </span>
         }
       >
         <span className="inline-flex items-center gap-2">

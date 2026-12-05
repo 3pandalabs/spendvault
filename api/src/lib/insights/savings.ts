@@ -11,7 +11,8 @@
 //    nudge: min(3-month average, the nudge's 6-month-average target);
 //  - a duplicate charge is a one-off refund, counted as amount / 12 per month;
 //  - idle cash is interest the user could EARN, not spend they cut: it claims
-//    nothing from any category.
+//    nothing from any category; the same goes for missed card rewards (0025,
+//    passed in as `cardTips`: using the user's own better card).
 
 import { classifyFee, detectDuplicates, feeLabel, isFee, type FeeType } from "./fees.js";
 import { totalSpend } from "./budgets.js";
@@ -80,6 +81,8 @@ export function computeSavings(opts: {
   recurring?: Recurring[];
   /** Linked CHECKING accounts counted in net worth (load.ts loadCheckingBalances). */
   checking?: ReadonlyArray<{ balance: number; asOf: string }>;
+  /** 0025 missed card-reward tips (cardRewards.ts missedRewardTips): rewards earned, not spend cut, so they claim nothing. */
+  cardTips?: readonly Tip[];
 }): SavingsData {
   const { currency, today } = opts;
   const txns = usable(opts.txns, currency).filter((t) => daysBetween(t.postedOn, today) <= 365);
@@ -260,7 +263,7 @@ export function computeSavings(opts: {
         title: `Earn back on ${label}`,
         body:
           `You spend about ${fmt(remaining)} a month on ${label}. A card with 5% back on ${label} would earn ~${fmt(saving)}/month. ` +
-          `Check current reward terms before applying, and only if you pay the bill in full every month.`,
+          `Check current reward terms. Rewards only come out ahead when the bill is paid in full every month.`,
         monthlySaving: saving,
       });
     }
@@ -290,6 +293,7 @@ export function computeSavings(opts: {
     }
   }
 
+  tips.push(...(opts.cardTips ?? []));
   tips.sort((a, b) => b.monthlySaving - a.monthlySaving || a.id.localeCompare(b.id));
   const feeTotal = feeTxns.reduce((s, t) => s + t.amount, 0);
   return {

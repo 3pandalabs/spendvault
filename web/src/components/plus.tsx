@@ -20,6 +20,7 @@ const WHAT: Record<PlusFeature, string> = {
   business: "Business mode",
   deals: "Better deals", // free (lib/plan.ts), never shown as Plus
   bank_sync: "Connect your bank",
+  card_rewards_history: "Missed card rewards",
 };
 
 /**

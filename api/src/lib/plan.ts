@@ -13,7 +13,7 @@
 export const PLANS = ["free", "plus"] as const;
 export type Plan = (typeof PLANS)[number];
 
-export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals", "bank_sync"] as const;
+export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals", "bank_sync", "card_rewards_history"] as const;
 export type PlusFeature = (typeof PLUS_FEATURES)[number];
 
 /** The split. `plus` = needs SpendVault Plus when billing is on. */
@@ -31,6 +31,8 @@ export const FEATURE_PLANS: Record<PlusFeature, { plan: Plan; label: string }> =
   business: { plan: "plus", label: "Business mode: business/personal marking, Schedule C summary, QuickBooks/Xero/accountant exports, read-only accountant access" },
   // 0008, shipped dark behind BANK_LINKING (planned as "Plus + Bank sync", $49/yr, when billing is on).
   bank_sync: { plan: "plus", label: "Connect your bank (beta): optional read-only sync" },
+  // 0025: the best-card-per-category view and rates stay FREE; the 90-day missed-rewards history (and its Savings tips) is Plus.
+  card_rewards_history: { plan: "plus", label: "Card rewards: what you missed by using a lower-earning card (last 90 days)" },
 };
 
 /** What Free keeps (copy for the Plan page; never gated). */
