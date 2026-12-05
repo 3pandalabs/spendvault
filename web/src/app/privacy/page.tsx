@@ -154,6 +154,12 @@ export default function PrivacyPage() {
           already in your transactions; nothing extra is collected. Fixed vs variable totals, suggested budget targets, and price-rise and
           double-charge alerts are worked out from those same transactions.
         </p>
+        <p>
+          Cards: we store the card utilization alert level you pick, a purchase APR you type in for a card, and the APR printed on a card
+          statement when we can read it. If you track a sign-up bonus, we store the bonus description you type, the spend target, the start
+          date and the deadline. Closing dates, utilization, interest estimates, fees by card and bonus progress are worked out from your
+          statements and transactions; the balance-transfer calculator keeps nothing you type into it.
+        </p>
         <H3>Ask SpendVault (only if you use it)</H3>
         <p>
           We record that you asked a question and how many AI tokens it used, so we can apply the daily limit and watch costs. We don&apos;t

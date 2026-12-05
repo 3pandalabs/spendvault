@@ -332,6 +332,7 @@ async function persist(doc: DocRow, ex: Extracted, user: typeof users.$inferSele
         dueDate: result.dueDate ?? null,
         minimumDue: result.minimumDue == null ? null : toDbAmount(result.minimumDue),
         creditLimit: result.creditLimit == null ? null : toDbAmount(result.creditLimit),
+        purchaseApr: result.purchaseApr == null ? null : result.purchaseApr.toFixed(2),
         txnCount: n,
         parser: result.parser,
         processedAt: new Date(),

@@ -53,6 +53,9 @@ export const ALERT_ICON: Record<AlertKind, { icon: typeof Zap; label: string; to
   statement_ready: { icon: FileWarning, label: "Statement ready", tone: "bg-sky-400/10 text-sky-300" },
   subscription_price_up: { icon: TrendingUp, label: "Subscription price went up", tone: "bg-orange-400/10 text-orange-300" },
   duplicate_charge: { icon: CopyIcon, label: "Charged twice?", tone: "bg-violet-400/10 text-violet-300" },
+  card_closing_soon: { icon: CalendarClock, label: "Statement closing soon", tone: "bg-amber-400/10 text-amber-300" },
+  card_utilization_high: { icon: Gauge, label: "Card utilization", tone: "bg-orange-400/10 text-orange-300" },
+  card_bonus_deadline: { icon: Hourglass, label: "Sign-up bonus deadline", tone: "bg-sky-400/10 text-sky-300" },
 };
 
 export function AlertIcon({ kind, className }: { kind: AlertKind; className?: string }) {

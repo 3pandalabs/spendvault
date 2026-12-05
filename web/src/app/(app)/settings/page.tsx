@@ -13,6 +13,7 @@ import { CATEGORY_KEYS, categoryColor, categoryLabel } from "@/lib/categories";
 import { useAction, useAsync } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import { BusinessSettings } from "@/components/business";
+import { CardAlertSettings } from "@/components/card-batch2";
 import { LinkedAccountsPanel } from "@/components/linked-accounts";
 import { TAX_TAGS, type CategoryKey, type Currency, type MePatch, type MonthStart } from "@/lib/types";
 import { fmtDate } from "@/lib/format";
@@ -165,6 +166,7 @@ export default function SettingsPage() {
         <ErrorText>{error}</ErrorText>
 
         {me.features?.deals ? <DealsSettings /> : null}
+        <CardAlertSettings />
 
         <LinkedAccountsPanel />
         <RulesPanel />

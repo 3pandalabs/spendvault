@@ -9,6 +9,7 @@ import { markUserDeleted, requireAuth } from "../auth/plugin.js";
 import { verifySecret } from "../auth/password.js";
 import { db } from "../db/index.js";
 import { accounts, alerts, calculatorScenarios, cardRewardProfiles, categoryRules, detectedMoveDecisions, documents, forwardingConfirmations, goalContributions, receiptItems, receipts, refundWatches, savingRuleLogs, savingRules, savingsGoals, transactionSplits, transactions, users } from "../db/schema.js";
+import { cardBonuses } from "../db/schema.js";
 import { isValidTimeZone, todayFor } from "../lib/userTime.js";
 import { loadPeriodInfo } from "../lib/insights/load.js";
 import { MAX_START_DAY, monthStartOf } from "../lib/insights/period.js";
@@ -213,6 +214,8 @@ export async function meRoutes(fastify: FastifyInstance) {
             rulesPaused: z.boolean(),
             lowBalanceFloor: z.number().finite().min(0).nullable(),
             floorAccountId: z.string().uuid().nullable(),
+            // 0026 card utilization alert threshold (percent); null = off
+            cardUtilThreshold: z.number().int().min(1).max(100).nullable(),
           })
           .partial()
           .strict(),
@@ -321,11 +324,15 @@ export async function meRoutes(fastify: FastifyInstance) {
     for (const i of itemRows) itemsBy.set(i.receiptId, [...(itemsBy.get(i.receiptId) ?? []), i]);
     const receiptByTxn = new Map(receiptRows.filter((x) => x.r.transactionId).map((x) => [x.r.transactionId!, x.r.id]));
     const byAcct = new Map(counts.rows.map((r) => [r.account_id, r]));
+    // 0026 card batch 2: user-entered APRs and sign-up bonus trackers.
+    const bonusRows = await db.select().from(cardBonuses).where(eq(cardBonuses.userId, userId));
     reply.header("content-disposition", `attachment; filename="spendvault-export-${new Date().toISOString().slice(0, 10)}.json"`);
     return {
       transactions: txns.map((t) => transactionView(t, receiptByTxn.get(t.id) ?? null)),
       accounts: accts.map((a) => accountView(a, byAcct.get(a.id)?.n ?? 0, byAcct.get(a.id)?.last ?? null)),
       alerts: alertRows.map(alertView),
+      cardAprs: accts.filter((a) => a.apr !== null).map((a) => ({ accountId: a.id, apr: num(a.apr) })),
+      cardBonuses: bonusRows.map((b) => ({ accountId: b.accountId, description: b.description, spendTarget: num(b.spendTarget), startDate: b.startDate, deadline: b.deadline })),
       receipts: receiptRows.map(({ r, ...d }) => {
         const items = itemsBy.get(r.id) ?? [];
         return { ...receiptView(r, d, items.length), items: items.map(receiptItemView) };

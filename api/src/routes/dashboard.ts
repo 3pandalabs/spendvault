@@ -223,6 +223,7 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
     const cardTips = cards.some((c) => c.profile)
       ? missedRewardTips(computeCardRewards({ cards, txns, currency, today, includeMissed: true }).missed, currency)
       : [];
-    return computeSavings({ txns, currency, today, checking, cardTips });
+    const labels = await loadAccountLabels(userId);
+    return computeSavings({ txns, currency, today, checking, cardTips, accountLabels: new Map(labels.map((a) => [a.id, a.label])) });
   });
 }

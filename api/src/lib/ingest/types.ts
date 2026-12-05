@@ -33,6 +33,8 @@ export type ParseResult = {
   dueDate?: string | null;
   minimumDue?: number | null;
   creditLimit?: number | null;
+  /** 0026: purchase APR in percent from a US card statement (rules parser only). */
+  purchaseApr?: number | null;
   txns: ParsedTxn[];
 };
 

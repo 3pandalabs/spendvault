@@ -92,6 +92,8 @@ export const users = pgTable("users", {
   lowBalanceFloor: numeric("low_balance_floor", { precision: 14, scale: 2 }),
   floorAccountId: uuid("floor_account_id").references((): AnyPgColumn => accounts.id, { onDelete: "set null" }),
   paydaySplit: jsonb("payday_split").$type<Array<{ goalId: string; pct: number | null; amount: number | null }>>().notNull().default([]),
+  // 0026: card utilization alert threshold in percent (1..100); null = utilization + closing-soon alerts off.
+  cardUtilThreshold: smallint("card_util_threshold").default(30),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
@@ -151,6 +153,8 @@ export const accounts = pgTable(
     balanceRequestedAt: timestamp("balance_requested_at", { withTimezone: true }),
     // 0010: the provider's sub-type for linked accounts ("checking", "savings", ...); null = unknown.
     subtype: text("subtype"),
+    // 0026: purchase APR the user typed in for this card (percent, e.g. 24.99); null = not set.
+    apr: numeric("apr", { precision: 5, scale: 2 }),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("accounts_user_inst_kind_last4").on(t.userId, t.institution, t.kind, t.last4)],
@@ -209,6 +213,8 @@ export const documents = pgTable(
     dueDate: date("due_date"),
     minimumDue: numeric("minimum_due", { precision: 14, scale: 2 }),
     creditLimit: numeric("credit_limit", { precision: 14, scale: 2 }),
+    // 0026: purchase APR printed on a card statement (percent), rules parser only.
+    purchaseApr: numeric("purchase_apr", { precision: 5, scale: 2 }),
     txnCount: integer("txn_count").notNull().default(0),
     parser: text("parser"), // e.g. "rules:statement", "llm", "csv", "rules:alert"
     error: text("error"),
@@ -297,6 +303,11 @@ export const ALERT_KINDS = [
   // 0017: a subscription's price rose ≥ max(1 unit, 5%); a recurring merchant charged the same amount twice.
   "subscription_price_up",
   "duplicate_charge",
+  // 0026 card batch 2: statement closing soon with high utilization; utilization above the user's
+  // threshold; a sign-up bonus deadline a week away with the target not reached.
+  "card_closing_soon",
+  "card_utilization_high",
+  "card_bonus_deadline",
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
@@ -962,4 +973,24 @@ export const cardRewardProfiles = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("card_reward_profiles_account").on(t.accountId), index("card_reward_profiles_user").on(t.userId)],
+);
+
+// ---------------------------------------------------------------- card sign-up bonus (0026)
+
+// One sign-up bonus tracker per credit-card account, entered by the user (PUT /cards/:accountId/bonus).
+// Progress is computed from transactions at read time (insights/cardBonus.ts); nothing else is stored.
+export const cardBonuses = pgTable(
+  "card_bonuses",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+    description: text("description").notNull(),
+    spendTarget: numeric("spend_target", { precision: 14, scale: 2 }).notNull(),
+    startDate: date("start_date").notNull(),
+    deadline: date("deadline").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("card_bonuses_account").on(t.accountId), index("card_bonuses_user").on(t.userId)],
 );

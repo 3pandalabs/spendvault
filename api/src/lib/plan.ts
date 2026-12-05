@@ -13,7 +13,7 @@
 export const PLANS = ["free", "plus"] as const;
 export type Plan = (typeof PLANS)[number];
 
-export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals", "bank_sync", "card_rewards_history"] as const;
+export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals", "bank_sync", "card_rewards_history", "card_history", "signup_bonus"] as const;
 export type PlusFeature = (typeof PLUS_FEATURES)[number];
 
 /** The split. `plus` = needs SpendVault Plus when billing is on. */
@@ -33,6 +33,10 @@ export const FEATURE_PLANS: Record<PlusFeature, { plan: Plan; label: string }> =
   bank_sync: { plan: "plus", label: "Connect your bank (beta): optional read-only sync" },
   // 0025: the best-card-per-category view and rates stay FREE; the 90-day missed-rewards history (and its Savings tips) is Plus.
   card_rewards_history: { plan: "plus", label: "Card rewards: what you missed by using a lower-earning card (last 90 days)" },
+  // 0026 card batch 2. Closing dates, utilization alerts, the interest estimate and the
+  // balance-transfer calculator stay FREE ("alerts and reminders" + "all calculators" are free core).
+  card_history: { plan: "plus", label: "Card history: interest and fees by card over the last 12 months" },
+  signup_bonus: { plan: "plus", label: "Sign-up bonus tracker: spend progress toward a card's bonus" },
 };
 
 /** What Free keeps (copy for the Plan page; never gated). */
