@@ -362,6 +362,10 @@ export default function PrivacyPage() {
           </li>
           <li>Offers are labelled as sponsored and ranked by how much you&apos;d save, never by what we earn.</li>
           <li>You can turn offers off at any time in Settings.</li>
+          <li>
+            Savings account offers are the same list for everyone, ranked by APY only. Showing them uses none of your data, and we don&apos;t
+            track which ones you open. If you open an account through a partner link, the bank or partner may pay us a fee.
+          </li>
           <li>Partners never receive your statements or transactions.</li>
           <li>We never sell your data.</li>
         </UL>

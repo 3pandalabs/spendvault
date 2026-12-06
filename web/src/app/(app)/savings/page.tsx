@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Lightbulb, PiggyBank, Receipt, Repeat } from "lucide-react";
+import { ArrowRight, Copy, Landmark, Lightbulb, PiggyBank, Receipt, Repeat } from "lucide-react";
 import Link from "@/components/Link";
 import { InsightTabs } from "@/components/app-ui";
 import { CategoryChip } from "@/components/bits";
@@ -16,12 +16,24 @@ import type { Savings } from "@/lib/types";
 const CADENCE: Record<string, string> = { monthly: "Monthly", yearly: "Yearly", weekly: "Weekly" };
 
 export default function SavingsPage() {
+  const { me } = useSession();
   const savings = useAsync(getSavings, "savings");
   const s = savings.data;
   return (
     <>
       <PageHeader eyebrow="Insights" title="Savings" subtitle="Subscriptions, fees and habits worth a second look." />
       <InsightTabs />
+      {me.features?.savingsOffers ? (
+        <Link
+          href="/savings/accounts"
+          className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3 text-sm hover:bg-white/[0.04]"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Landmark className="size-4 text-amber-300" aria-hidden /> Compare savings account rates (APY)
+          </span>
+          <ArrowRight className="size-4 text-fg-muted" aria-hidden />
+        </Link>
+      ) : null}
       {savings.error ? (
         <LoadError error={savings.error} onRetry={savings.reload} />
       ) : !s ? (

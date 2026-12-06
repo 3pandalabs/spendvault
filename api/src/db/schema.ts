@@ -795,6 +795,36 @@ export const dealDismissals = pgTable("deal_dismissals", {
   createdAt: createdAt(),
 });
 
+// ---------------------------------------------------------------- savings offers (0028)
+
+// Ops-managed savings accounts (lib/savingsOffers). No user data. Ranked by APY only.
+export const savingsOffers = pgTable(
+  "savings_offers",
+  {
+    id: id(),
+    slug: text("slug").notNull(),
+    kind: text("kind").notNull(), // hysa | money_market | cd
+    provider: text("provider").notNull(),
+    product: text("product").notNull(),
+    apy: numeric("apy", { precision: 6, scale: 3 }).notNull(), // percent
+    apyAsOf: date("apy_as_of", { mode: "string" }).notNull(),
+    minDeposit: numeric("min_deposit", { precision: 12, scale: 2 }).notNull().default("0"),
+    monthlyFee: numeric("monthly_fee", { precision: 8, scale: 2 }).notNull().default("0"),
+    currency: text("currency").notNull().default("USD"),
+    insurer: text("insurer"), // fdic | ncua | null
+    termMonths: integer("term_months"), // CDs only
+    providerUrl: text("provider_url").notNull(),
+    affiliateUrl: text("affiliate_url"),
+    network: text("network").notNull().default("none"),
+    disclosure: boolean("disclosure").notNull().default(true),
+    active: boolean("active").notNull().default(true),
+    notes: text("notes"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("savings_offers_slug").on(t.slug)],
+);
+
 // ---------------------------------------------------------------- bank linking (0008)
 
 export const BANK_PROVIDERS = ["teller", "plaid", "stripe"] as const;

@@ -16,6 +16,7 @@ import { calculatorRoutes } from "./routes/calculators.js";
 import { cardToolRoutes } from "./routes/cardTools.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { dealsRoutes } from "./routes/dealsDb.js";
+import { savingsOffersRoutes } from "./routes/savingsOffersDb.js";
 import { documentRoutes } from "./routes/documents.js";
 import { internalRoutes } from "./routes/internal.js";
 import { meRoutes } from "./routes/me.js";
@@ -95,6 +96,7 @@ await app.register(businessRoutes);
 await app.register(calculatorRoutes);
 await app.register(cardToolRoutes); // 0026 card batch 2
 await app.register(dealsRoutes);
+await app.register(savingsOffersRoutes);
 await app.register(whatsappRoutes);
 await app.register(internalRoutes);
 await app.register(metricsRoutes);

@@ -77,6 +77,7 @@ async function meView(u: UserRow) {
     features: {
       household: householdEnabled(),
       deals: env.DEALS_ENABLED,
+      savingsOffers: env.SAVINGS_OFFERS_ENABLED, // 0028
       bankLinking: bankAllowedFor({ id: u.id, email: u.email }) && bankProvider() !== null,
       push: pushEnabled(), // 0015: VAPID keys set
     },

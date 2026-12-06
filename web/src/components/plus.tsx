@@ -23,6 +23,7 @@ const WHAT: Record<PlusFeature, string> = {
   card_rewards_history: "Missed card rewards",
   card_history: "Interest and fees by card",
   signup_bonus: "The sign-up bonus tracker",
+  savings_offers: "Savings accounts", // free (lib/plan.ts), never shown as Plus
 };
 
 /**
