@@ -25,6 +25,7 @@
     { "idx": 20, "version": "7", "when": 1796500019000, "tag": "0023_pennyvault_batch4b", "breakpoints": true },
     { "idx": 21, "version": "7", "when": 1796500020000, "tag": "0024_pennyvault_batch_4a", "breakpoints": true },
     { "idx": 22, "version": "7", "when": 1796500021000, "tag": "0025_card_rewards", "breakpoints": true },
-    { "idx": 23, "version": "7", "when": 1796500022000, "tag": "0026_card_batch2", "breakpoints": true }
+    { "idx": 23, "version": "7", "when": 1796500022000, "tag": "0026_card_batch2", "breakpoints": true },
+    { "idx": 24, "version": "7", "when": 1796500023000, "tag": "0027_settle_to_goal", "breakpoints": true }
   ]
 }

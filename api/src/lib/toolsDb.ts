@@ -364,10 +364,11 @@ export async function detectSubscriptionFor(userId: string, currency: string, to
 
 async function settledContributions(exec: DbOrTx, userId: string): Promise<SettledContribution[]> {
   const rows = await exec
-    .select({ goalId: goalContributions.goalId, amount: goalContributions.amount, contributedOn: goalContributions.contributedOn })
+    .select({ goalId: goalContributions.goalId, settlesGoalId: goalContributions.settlesGoalId, amount: goalContributions.amount, contributedOn: goalContributions.contributedOn })
     .from(goalContributions)
     .where(and(eq(goalContributions.userId, userId), inArray(goalContributions.source, [...SETTLED_SOURCES])));
-  return rows.map((c) => ({ goalId: c.goalId, amount: num(c.amount), contributedOn: c.contributedOn }));
+  // 0027: a settle moved to another goal counts for the goal it settled, not the goal it sits on.
+  return rows.map((c) => ({ goalId: c.settlesGoalId ?? c.goalId, amount: num(c.amount), contributedOn: c.contributedOn }));
 }
 
 /** Rows the rules + streak need: base currency, from the earliest date any rule needs (or 90 days back) to today. */
@@ -455,8 +456,18 @@ export async function savingRulesOwedTotal(userId: string, currency: string, tod
  * "I moved it": records the goal's owed amount as a contribution marked
  * source = 'rules'. The goal row is locked so a double tap can't record it
  * twice. Returns null when the goal isn't the caller's, 0 when nothing is owed.
+ * 0027 `toGoalId`: same owed figure for `goalId`, but the contribution is
+ * recorded on `toGoalId` with `settles_goal_id = goalId` (so it lowers the
+ * source's owed, never the target's). null also when the target isn't the
+ * caller's; "currency_mismatch" when the two goals' currencies differ.
  */
-export async function settleSavingRules(userId: string, goalId: string, currency: string, today: string): Promise<number | null> {
+export async function settleSavingRules(
+  userId: string,
+  goalId: string,
+  currency: string,
+  today: string,
+  toGoalId: string | null = null,
+): Promise<number | null | "currency_mismatch"> {
   const { inputs } = await savingRuleInputs(db, userId);
   const txns = await savingRuleTxns(userId, currency, today, inputs);
   return db.transaction(async (tx) => {
@@ -468,12 +479,29 @@ export async function settleSavingRules(userId: string, goalId: string, currency
       .where(and(eq(savingsGoals.id, goalId), eq(savingsGoals.userId, userId)))
       .for("update");
     if (!g) return null;
+    let target: { id: string; name: string } | null = null;
+    if (toGoalId) {
+      const goals = await tx
+        .select({ id: savingsGoals.id, name: savingsGoals.name, currency: savingsGoals.currency })
+        .from(savingsGoals)
+        .where(and(inArray(savingsGoals.id, [goalId, toGoalId]), eq(savingsGoals.userId, userId)))
+        .for("update");
+      const src = goals.find((x) => x.id === goalId);
+      const dst = goals.find((x) => x.id === toGoalId);
+      if (!src || !dst) return null;
+      if (src.currency !== dst.currency) return "currency_mismatch" as const;
+      target = { id: dst.id, name: dst.name };
+    }
     const fresh = await savingRuleInputs(tx, userId);
     const [settled, logs, weather, safety] = [await settledContributions(tx, userId), await habitLogs(tx, userId), await userWeatherDays(tx, userId, fresh.inputs), await loadRuleSafety(tx, userId)];
     // Same figure GET /saving-rules shows: paused days excluded, weekly cap applied (0024).
     const raw = computeSavingRules(fresh.inputs, txns, settled, currency, today, [], logs, weather, globalPauseRanges(safety, today)).owedByGoal;
     const owed = applyWeeklyCap(raw, settled, safety.weeklyMoveCap, today).owedByGoal.find((x) => x.goalId === goalId)?.owed ?? 0;
     if (owed <= 0) return 0;
+    if (target) {
+      await tx.insert(goalContributions).values({ goalId: target.id, userId, amount: toDbAmount(owed), contributedOn: today, note: `Moved to ${target.name}`, source: "rules", settlesGoalId: goalId });
+      return owed;
+    }
     await tx.insert(goalContributions).values({ goalId, userId, amount: toDbAmount(owed), contributedOn: today, note: "From saving rules", source: "rules" });
     return owed;
   });

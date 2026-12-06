@@ -325,14 +325,18 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
     },
   );
 
-  app.post("/saving-rules/settle", { preHandler: requireAuth, schema: { body: z.object({ goalId: UUID }).strict() } }, async (req) => {
+  app.post("/saving-rules/settle", { preHandler: requireAuth, schema: { body: z.object({ goalId: UUID, toGoalId: UUID.optional() }).strict() } }, async (req) => {
     const userId = req.userId!;
+    const { goalId, toGoalId } = req.body;
+    // 0027: settle the source goal's owed but credit another goal.
+    if (toGoalId !== undefined && toGoalId === goalId) throw invalid("same_goal");
     const { currency, today } = await basics(userId);
-    const owed = await settleSavingRules(userId, req.body.goalId, currency, today);
+    const owed = await settleSavingRules(userId, goalId, currency, today, toGoalId ?? null);
     if (owed === null) throw notFound();
+    if (owed === "currency_mismatch") throw invalid("currency_mismatch");
     if (owed <= 0) throw invalid("nothing_owed");
     // Ids only: never the amount.
-    req.log.info({ userId, goalId: req.body.goalId }, "saving rules settled");
+    req.log.info(toGoalId ? { userId, goalId, toGoalId } : { userId, goalId }, "saving rules settled");
     return loadSavingRules(userId, currency, today);
   });
 

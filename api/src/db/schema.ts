@@ -563,6 +563,7 @@ export const goalContributions = pgTable(
     note: text("note"),
     source: text("source"), // 0011: 'rules' = settled from saving rules; 0014: 'detected' = confirmed detected move; 0015: 'member' = a household member; null = by hand
     contributorId: uuid("contributor_id").references(() => users.id, { onDelete: "set null" }), // 0015, source = 'member'
+    settlesGoalId: uuid("settles_goal_id"), // 0027: a 'rules' row moved here by settle `toGoalId` = the goal whose owed it settled (no FK on purpose); null = goal_id
     createdAt: createdAt(),
   },
   (t) => [index("goal_contributions_goal").on(t.goalId, t.contributedOn)],
