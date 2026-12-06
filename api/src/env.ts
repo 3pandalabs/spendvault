@@ -94,6 +94,9 @@ const schema = z.object({
   DEALS_MIN_MONTHLY_SAVINGS: z.coerce.number().min(0).default(5),
   // Bearer token for the ops catalog (GET/PUT /ops/deals/offers). Unset → 503.
   DEALS_ADMIN_TOKEN: optional,
+  // Savings offers (0028, lib/savingsOffers). Off unless "on"/"true"/"1": GET /savings-offers
+  // 404s and GET /me says features.savingsOffers=false. Ops routes use DEALS_ADMIN_TOKEN.
+  SAVINGS_OFFERS_ENABLED: z.string().optional().transform((v) => dealsFlag(v)),
   // Bank linking (0008, lib/bank). Shipped dark: BANK_LINKING off (default) → /bank/* and
   // /webhooks/teller are 404 and the web shows nothing. pilot → only BANK_PILOT_USERS
   // (user ids or emails, comma-separated). on → every Plus user. Set identically on api + worker.

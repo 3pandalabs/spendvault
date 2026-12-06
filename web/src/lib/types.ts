@@ -64,7 +64,7 @@ export type Me = User & {
   setup: { hasDocuments: boolean; hasPasswords: boolean; forwardingConfirmed: boolean };
   llmEnabled: boolean;
   /** Server feature flags. deals = DEALS_ENABLED (off by default); bankLinking = the API's BANK_LINKING flag lets this user see "Connect your bank (beta)". */
-  features?: { household: boolean; deals?: boolean; bankLinking?: boolean };
+  features?: { household: boolean; deals?: boolean; savingsOffers?: boolean; bankLinking?: boolean };
   household?: { id: string; name: string; memberCount: number } | null;
   /** Effective plan: always "plus" while billing is off. */
   plan?: Plan;
@@ -101,7 +101,7 @@ export type FixedVariable = {
 };
 
 export type Plan = "free" | "plus";
-export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals" | "bank_sync" | "card_rewards_history" | "card_history" | "signup_bonus";
+export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals" | "bank_sync" | "card_rewards_history" | "card_history" | "signup_bonus" | "savings_offers";
 export type BillingState = {
   enabled: boolean;
   status: string | null;
@@ -182,6 +182,33 @@ export type Deals = {
   bills: DealBill[];
   totals: { monthly: number; yearly: number; billsWithDeals: number };
 };
+
+// ---- Savings offers (0028; only when me.features.savingsOffers) ----
+export type SavingsKind = "hysa" | "money_market" | "cd";
+export type SavingsOffer = {
+  id: string;
+  slug: string;
+  kind: SavingsKind;
+  provider: string;
+  product: string;
+  /** Percent, e.g. 4.35. */
+  apy: number;
+  apyAsOf: string;
+  minDeposit: number;
+  monthlyFee: number;
+  currency: string;
+  insured: boolean;
+  insurer: "fdic" | "ncua" | null;
+  termMonths: number | null;
+  providerUrl: string;
+  affiliateUrl: string | null;
+  network: string;
+  disclosure: boolean;
+  active: boolean;
+  notes: string | null;
+  updatedAt: string;
+};
+export type SavingsOffers = { today: string; maxAgeDays: number; items: SavingsOffer[] };
 
 export type ForwardingConfirmation = {
   id: string;

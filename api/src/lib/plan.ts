@@ -13,7 +13,7 @@
 export const PLANS = ["free", "plus"] as const;
 export type Plan = (typeof PLANS)[number];
 
-export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals", "bank_sync", "card_rewards_history", "card_history", "signup_bonus"] as const;
+export const PLUS_FEATURES = ["ask", "household", "digests", "unlimited_budgets", "unlimited_goals", "tax_export", "price_tracker", "business", "deals", "bank_sync", "card_rewards_history", "card_history", "signup_bonus", "savings_offers"] as const;
 export type PlusFeature = (typeof PLUS_FEATURES)[number];
 
 /** The split. `plus` = needs SpendVault Plus when billing is on. */
@@ -37,6 +37,8 @@ export const FEATURE_PLANS: Record<PlusFeature, { plan: Plan; label: string }> =
   // balance-transfer calculator stay FREE ("alerts and reminders" + "all calculators" are free core).
   card_history: { plan: "plus", label: "Card history: interest and fees by card over the last 12 months" },
   signup_bonus: { plan: "plus", label: "Sign-up bonus tracker: spend progress toward a card's bonus" },
+  // 0028, FREE on purpose like deals (partner fees, not the user). Hidden while SAVINGS_OFFERS_ENABLED is off.
+  savings_offers: { plan: "free", label: "Savings accounts: high-yield savings rates, ranked by APY" },
 };
 
 /** What Free keeps (copy for the Plan page; never gated). */

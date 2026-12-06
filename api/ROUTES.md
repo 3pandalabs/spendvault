@@ -30,7 +30,7 @@ Spend totals always exclude `superseded_by IS NOT NULL` rows and NON_SPEND categ
     whatsapp: { available: boolean, linkedPhone: string|null, number: string|null },
     setup: { hasDocuments: boolean, hasPasswords: boolean, forwardingConfirmed: boolean },
     llmEnabled: boolean,
-    features: { household: boolean, deals: boolean, push: boolean },  // HOUSEHOLD_ENABLED (on unless "false"); DEALS_ENABLED (off unless "on"); push = VAPID keys set (0015)
+    features: { household: boolean, deals: boolean, savingsOffers: boolean, push: boolean },  // HOUSEHOLD_ENABLED (on unless "false"); DEALS_ENABLED (off unless "on"); SAVINGS_OFFERS_ENABLED (off unless "on", 0028); push = VAPID keys set (0015)
     household: { id, name, memberCount }|null,
     accountantClients: number,             // businesses that gave this user read-only accountant access (0006)
     weatherLocation: { lat: number, lon: number, place: string }|null,  // 0016, for `weather` saving rules (lat/lon rounded to 2 decimals)
@@ -250,6 +250,17 @@ Free feature (`deals` is `plan: "free"` in `lib/plan.ts`: it earns from partner 
 - `GET /go/deal/:offerId?t=` (no bearer: a plain browser navigation) → **302** to the offer's `affiliate_url` (`{click_id}` replaced by a random click id, the only id a partner sees) or its plain `provider_url`; `Referrer-Policy: no-referrer`, `Cache-Control: no-store`. A valid `t` (AES-GCM with DATA_KEY: user + offer + 7-day expiry, `lib/deals/clickToken.ts`) logs one `deal_clicks` row (click id, offer, user, time); missing/forged `t` still redirects but isn't counted. Unknown/inactive offer → 404.
 - Ops catalog (Bearer `DEALS_ADMIN_TOKEN`; 503 if unset, 401 if wrong; works with the flag off so offers can be prepared):
   `GET /ops/deals/offers` → `{ enabled, items: Offer[] }` · `PUT /ops/deals/offers` (upsert by `slug`) body `{ slug, category, provider, plan, monthlyPrice, currency?="USD", zips?: string[]|null, providerUrl (https), affiliateUrl?: https|null, network?: "impact"|"awin"|"cj"|"direct"|"none", disclosure?=true, active?=true, priceAsOf, notes? }` (strict) → `Offer`.
+
+## Savings offers (0028; every user route **404 unless `SAVINGS_OFFERS_ENABLED=on`**, default off)
+Free feature (`savings_offers` is `plan: "free"` in `lib/plan.ts`, like Better deals: it may earn from partner fees, not the user). High-yield savings accounts now; money market accounts and CDs use the same table. Ops-managed catalog `savings_offers` (separate from `deal_offers`: no bill matching, different fields). Works with zero offers (empty list). Web page: `/savings/accounts` (Insights → Savings).
+`SavingsOffer = { id, slug, kind: "hysa"|"money_market"|"cd", provider, product, apy /* percent, e.g. 4.35 */, apyAsOf: "YYYY-MM-DD", minDeposit, monthlyFee, currency: "USD", insured: boolean, insurer: "fdic"|"ncua"|null, termMonths: number|null /* CDs only */, providerUrl, affiliateUrl: string|null, network: "impact"|"awin"|"cj"|"engine"|"raisin"|"direct"|"none", disclosure: boolean /* show the "We may earn a fee" label */, active, notes: string|null, updatedAt }`
+- `GET /savings-offers?kind=hysa|money_market|cd` (optional filter) →
+  ```
+  { today: "YYYY-MM-DD", maxAgeDays: 30, items: SavingsOffer[] }
+  ```
+  Active offers whose `apyAsOf` is within the last 30 days (UTC today − 30 ≤ apyAsOf ≤ today; older ones are hidden until ops refresh the rate). Ranked by APY only (desc), ties by lower minimum deposit, then provider, then slug. Never by commission or `network` (a test asserts it). No user data is read or sent anywhere; outbound links are plain links (web: `affiliateUrl` when set, else `providerUrl`; `rel="sponsored noopener"` on affiliate links).
+- Ops catalog (Bearer `DEALS_ADMIN_TOKEN`, the same token and checks as `/ops/deals/offers`: 503 if unset, 401 if wrong; works with the flag off so offers can be prepared):
+  `GET /ops/savings-offers` → `{ enabled, items: SavingsOffer[] }` (all, including inactive and stale) · `PUT /ops/savings-offers` (upsert by `slug`) body `{ slug, kind, provider, product, apy (0 < apy ≤ 25), apyAsOf, minDeposit?=0, monthlyFee?=0, insurer: "fdic"|"ncua"|null, termMonths?: 1..120|null (required for "cd", must be null otherwise), providerUrl (https), affiliateUrl?: https|null, network?="none", disclosure?=true, active?=true, notes? }` (strict) → `SavingsOffer`. 400 `term_months` when the CD/term rule is broken. Retire an offer with `active: false`.
 
 ## Budgets
 `BudgetLine = { category, label, budget, spent, remaining, progress, status: "ok"|"near"|"over", rolledOver, available, rollover: Rollover }` (near ≥ 80%; spent uses the dashboard rules; `available = budget + rolledOver` and `remaining`/`progress`/`status` measure against it)

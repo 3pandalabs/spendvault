@@ -46,6 +46,7 @@ import type {
   Currency,
   Dashboard,
   Deals,
+  SavingsOffers,
   Document,
   DocumentStatus,
   ExportData,
@@ -439,6 +440,7 @@ export const dismissDeal = (offerId: string) => call<void>(`/deals/${encodeURICo
 export const restoreDeals = () => call<void>("/deals/dismissals", { method: "DELETE" });
 /** Outbound partner link: the API counts the click, then redirects. */
 export const dealHref = (goPath: string) => `${API_URL}${goPath}`;
+export const getSavingsOffers = () => call<SavingsOffers>("/savings-offers");
 
 // ---- budgets / net worth ----
 
