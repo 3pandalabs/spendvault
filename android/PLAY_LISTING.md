@@ -4,7 +4,7 @@ The Android app is a **Trusted Web Activity** (this folder, Bubblewrap layout co
 
 Package `com.threepandalabs.spendvault` · version 1.0.0 (versionCode 1) · US only at launch.
 
-**AAB status (checked 2026-12-02):** no new AAB needed. Nothing in `android/` changed after PR #26 (16b947a), and the web manifest, icons and the `/.well-known/assetlinks.json` route are unchanged since then. Everything added since (bank linking pilot, pending transactions, money-saving tips, saving rules, goal emoji/templates, streak freeze, the PennyVault email) is web-only and reaches the app with each web deploy. Upload the existing signed `C:\Users\Anil\Documents\keys\spendvault-builds\spendvault-1.0.0.aab` (built 2026-11-30, versionCode 1). Bump to versionCode 2 only when something in `android/`, the web manifest/icons or the signing changes, or after versionCode 1 has been uploaded and a new build is needed.
+**AAB status (re-checked 2026-12-30 on origin/main 10ffa3b):** no new AAB needed. Since PR #26 (16b947a) the only change under `android/` is this file, and `web/src/app/manifest.ts`, `web/src/app/icon.svg`, `web/src/app/apple-icon.png`, `web/public/` (icons, `sw.js`, `_headers`) and the `/.well-known/assetlinks.json` route are unchanged (`git diff --stat 16b947a origin/main`). Everything added since (bank linking pilot, pending transactions, money-saving tips, saving rules and their newer kinds, goal kinds, card rewards, card tools, receipt duplicates and price comparison, budget month, the PennyVault endpoints) is web/API-only and reaches the app with each web deploy. Upload the existing signed `C:\Users\Anil\Documents\keys\spendvault-builds\spendvault-1.0.0.aab` (built 2026-11-30, versionCode 1). Bump to versionCode 2 only when something in `android/`, the web manifest/icons or the signing changes, or after versionCode 1 has been uploaded and a new build is needed.
 
 ## Payments (org rule, 2026-11-26)
 
@@ -39,16 +39,19 @@ export JAVA_HOME=~/.bubblewrap/jdk/jdk-17.0.21+9 ANDROID_HOME=~/.bubblewrap/andr
 
 Signed builds live in `C:\Users\Anil\Documents\keys\spendvault-builds` (not in git).
 
-## Store listing (draft)
+## Store listing (refreshed 2026-12-30 for the USA launch)
 
-- **App name:** SpendVault by 3PandaLabs
-- **Category:** Finance · **Contact email:** 3pandas@3pandalabs.com · **Phone (optional):** +1 (332) 316-8453 · **Privacy policy:** https://spendvault.3pandalabs.com/privacy · **Account deletion:** https://spendvault.3pandalabs.com/delete-account
+- **App name (30 max):** SpendVault by 3PandaLabs
+- **App or game:** App · **Free or paid:** Free · **Category:** Finance · **Tags:** Budgeting, Expense tracker (pick from Play's list)
+- **Contact email:** 3pandas@3pandalabs.com · **Phone (optional):** +1 (332) 316-8453 · **Website:** https://spendvault.3pandalabs.com
+- **Privacy policy:** https://spendvault.3pandalabs.com/privacy · **Account deletion:** https://spendvault.3pandalabs.com/delete-account
+- **Default language:** English (United States). No other languages at launch.
 
-**Short description (80 chars):**
+**Short description (80 max, this one is 74):**
 
-> Track every card and receipt, item by item, and set saving rules for your goals.
+> Every card and receipt in one place, down to the line item. No bank login.
 
-**Full description:**
+**Full description (4000 max):**
 
 > SpendVault shows where your money goes, down to the line item, without asking for your bank login.
 >
@@ -58,13 +61,20 @@ Signed builds live in `C:\Users\Anil\Documents\keys\spendvault-builds` (not in g
 > • A dashboard of every card and account, by category and merchant
 > • Safe to spend: what's left this month after bills and subscriptions still due
 > • Receipts matched to card charges, so you see what you bought, not just where
+> • A receipt you send twice is flagged, so it isn't counted twice
 > • Log cash spends in a few taps
 >
 > STAY AHEAD OF SURPRISES
-> • Finds subscriptions, new ones and free trials that turned paid, with a link to each service's own cancel page
-> • Flags card fees and interest, and reminds you before card payments are due
+> • Finds subscriptions, price rises, double charges and free trials that turned paid, with a link to each service's own cancel page
+> • Reminders before a card payment is due and before a statement closes
 > • Return windows and warranties from your receipts
 > • Optional weekly or monthly summary email
+>
+> KNOW YOUR CARDS
+> • Due dates, closing dates and utilization for every card, with an alert level you choose
+> • An estimate of what a balance costs in interest, and the fees each card has charged you
+> • What your own cards earn on your spending, and which of them earns most in each category
+> • A balance-transfer calculator and a tracker for sign-up bonus spending on cards you already have
 >
 > SAVE ON PURPOSE
 > • Savings goals with an emoji, a ready-made template and a weekly pace that shows whether you're on track
@@ -72,10 +82,13 @@ Signed builds live in `C:\Users\Anil\Documents\keys\spendvault-builds` (not in g
 > • You move the money yourself, whenever you like, and tap "I moved it". SpendVault never moves money
 > • A no-spend streak, with a streak freeze for the week you need one
 > • Money-saving tips: subscriptions worth a second look, card fees, and cash that could be earning interest
+> • "Could this be cheaper?" compares prices across your own receipts from different stores
+> • Cheaper internet, mobile and energy plans based on the bills in your statements. Offers are sponsored and we may earn a commission
 > • Optional weekly email with what your saving rules added up to. It also works with PennyVault, our saving-habits web app that uses the same account
 >
 > PLAN
-> • Category budgets with rollover and net worth
+> • Category budgets with rollover and suggested amounts, and a budget month that can start on payday
+> • Fixed vs. variable spending, and net worth
 > • Split a charge, add tags and notes, and set merchant rules
 > • Tax tags (deductible, business, HSA/FSA) with a CSV export
 > • Business mode: mark charges business or personal, get a Schedule C summary, and give your accountant read-only access
@@ -89,59 +102,79 @@ Signed builds live in `C:\Users\Anil\Documents\keys\spendvault-builds` (not in g
 >
 > SpendVault is made by 3PandaLabs LLC. It shows information, not financial advice.
 
-(Optional bank connection is a pilot for allowlisted accounts today. If it opens to everyone before review, add under PRIVATE BY DESIGN: "Optionally connect a bank account for read-only transactions and balances through Stripe. Pending purchases show up, marked pending, until they post." Keep "can't move money" either way.)
+(About 3,300 characters; recount after any edit. Optional bank connection is still a pilot for allowlisted accounts. If it opens to everyone before review, add under PRIVATE BY DESIGN: "Optionally connect a bank account for read-only transactions and balances through Stripe. Pending purchases show up, marked pending, until they post." Keep "can't move money" either way. Keep the "sponsored / we may earn a commission" line while `DEALS_ENABLED=on` on prod; drop the bullet if deals are switched off.)
 
-Copy rules: never "invest", "investment advice", "guaranteed" or a promise to earn; no statistics or savings claims ("save $X a year"); no prices, no Plus, no paying on the website.
+Left out on purpose: savings offers (`/savings/accounts`, shipped dark behind `SAVINGS_OFFERS_ENABLED=off`), "move what's owed to another goal" (API only, `toGoalId`, used by PennyVault; no SpendVault button), and every PennyVault-only feature (weather rule, friends, partner, web push, coach). Ask SpendVault is live but not advertised (see "Decisions" below).
+
+Copy rules: never "invest", "investment advice", "guaranteed" or a promise to earn; no "best", "#1", "top" or "free" in the title; no statistics or savings claims ("save $X a year"); no prices, no Plus, no paying on the website; no founder names, no postal address.
 
 **What's new (release notes, en-US, max 500 chars):**
 
-> First release on Google Play. See every card, account and receipt in one place. New: saving rules that keep a tally of what you owe each goal (round-ups, a share of each paycheck, a set amount per takeout order and more), goal emoji and templates with an on-track pace, a no-spend streak with a streak freeze, and money-saving tips. SpendVault never moves money: you move it yourself and tap "I moved it".
+> First release on Google Play. See every card, account and receipt in one place, down to the line item. Card tools show due and closing dates, utilization, interest and fees, and what your own cards earn. Saving rules keep a tally of what you owe each goal (round-ups, a share of each paycheck, a set amount per takeout order and more). SpendVault never moves money: you move it yourself and tap "I moved it".
 
-**Graphics:** icon 512x512 (`android/store_icon.png`, or a "SpendVault by 3PandaLabs" wordmark as SiteVault did), feature graphic 1024x500 (wordmark + "Every card, every receipt. Down to the line item." on #09090B), 2–8 phone screenshots 1080x1920. No prices, no Plan page, no real financial data.
+**Graphics** (not in git, folder `C:\Users\Anil\Documents\keys\spendvault-builds\store\`):
 
-**Screenshot shot list** (portrait 1080x1920, a demo account with fabricated US-dollar data, signed in inside the app so no payment UI shows; hide the status-bar notifications; blur the forwarding token):
+- Icon 512x512: `android/store_icon.png` (in the repo).
+- Feature graphic 1024x500: `C:\Users\Anil\Documents\keys\spendvault-builds\store\feature-graphic.png` (made 2026-12-30: app icon, "SpendVault" wordmark with "Vault" in the brand amber #f5c242, "BY 3PANDALABS", tagline "Every card, every receipt. Down to the line item." on #09090B; drawn with Pillow from the shapes in `web/src/app/icon.svg`, Segoe UI standing in for Inter).
+- Phone screenshots 1080x1920: `screenshot-1.png` … `screenshot-6.png` in the same folder, from the shot list below (not taken yet).
 
-1. **Overview** (`/dashboard`): this month's spending by category and the safe-to-spend card. Caption: "Every card and account in one place."
-2. **Transactions** (`/transactions`): a categorised list with one receipt-matched charge (a "Pending" row only if bank linking is public by then). Caption: "Every charge, sorted for you."
-3. **Receipt detail** (`/receipts`, one receipt open): line items with item categories, matched to its card charge. Caption: "See what you bought, not just where."
-4. **Goals + saving rules** (`/goals`): two goals with emoji and an on-track pace, the saving-rules panel with two rules (e.g. "Every DoorDash order: $3", round-ups), the "You owe" line and the no-spend streak. Caption: "Saving rules keep the tally. You move the money."
-5. **Savings tips** (`/savings`): subscriptions worth a second look and a card fee. Caption: "Spot money that slips away."
-6. **Subscriptions** (`/subscriptions`): recurring charges with next dates and a cancel-page link. Caption: "Every subscription, and where to cancel it."
-7. **Budgets** (`/budgets`): three categories, one near its limit, rollover on. Caption: "Budgets that roll over."
-8. **Setup** (`/setup`): the forwarding-address step. Caption: "No bank login needed: forward your statements."
+No prices, no Plan page, no real financial data, no personal names in any image.
 
-## Data safety (answers, checked against the code and /privacy on 2026-12-02)
+**Screenshot shot list** (6 screens, portrait 1080x1920 PNG, the Play reviewer demo account; login in Claude memory `spendvault_play_reviewer_login`, never in git):
+
+How to capture: the owner signs the demo account in to a Chrome tab (Claude never types the password). Open `https://spendvault.3pandalabs.com/dashboard?source=twa` first, so the app-mode flag hides every payment line for the session. DevTools device toolbar → custom device 360x640, device pixel ratio 3 → "Capture screenshot" gives 1080x1920 (crop the browser chrome if any). Before each shot: data must be fabricated US-dollar data (made-up merchants are fine, well-known US merchant names too), no real emails, no forwarding token visible (blur or scroll it away), no "Plus" badge or price, no toast or error.
+
+| # | Page | What must show | Caption (optional overlay) |
+|---|---|---|---|
+| 1 | `/dashboard` | This month's spending by category with 3+ cards/accounts, the safe-to-spend card with a positive amount | Every card and account in one place. |
+| 2 | `/transactions` | 10+ categorised rows across two cards, one receipt-matched charge (receipt icon), a tag on one row; no "Pending" rows unless bank linking is public | Every charge, sorted for you. |
+| 3 | `/receipts` (one receipt open) | A grocery receipt with 5–8 line items and item categories, "Matched" to its card charge, a return-window date | See what you bought, not just where. |
+| 4 | `/cards` | Two credit cards with due date, predicted closing date, utilization bar (one under 30 %, one over) and the "earns about" rewards panel; no APR/bonus forms open | Know every card: dates, utilization, rewards. |
+| 5 | `/goals` | Two goals with emoji and an on-track pace, the saving-rules panel with two rules (e.g. "Every takeout order: $3", round-ups to $1), a "You owe … I moved it" line, the no-spend streak | Saving rules keep the tally. You move the money. |
+| 6 | `/subscriptions` | 5+ recurring charges with next dates, one "price went up" flag, a cancel-page link | Every subscription, and where to cancel it. |
+
+Demo data needed before capture (seed it on the demo account only): ≥ 2 credit-card statements per card (so a closing date can be predicted) with a credit limit, ≥ 1 grocery receipt matched to a charge, two goals with rules and at least one hit, 5+ subscriptions over 3 months with one price rise. If the demo account lacks any of this, seed it first; don't use a real account.
+
+## Data safety (answers, re-checked against the code and /privacy on 2026-12-30)
 
 Top-level answers:
 
 - **Does the app collect or share any of the required user data types?** Yes (collects).
 - **Is all user data encrypted in transit?** Yes (HTTPS only; PDF passwords, bank-connection ids/tokens and stored originals are also AES-256-GCM encrypted at rest).
 - **Do you provide a way for users to request that their data be deleted?** Yes: in the app (Settings → Delete my account) and at https://spendvault.3pandalabs.com/delete-account (or by email). Deletion revokes linked bank connections at the provider first; every user-owned table cascades from the account; encrypted backups roll off within 30 days.
-- **Shared?** No. Every recipient below is a service provider processing on our behalf, which Play does not count as sharing. Nothing is sold, used for ads, or sent to partners (partner offers are matched inside SpendVault).
+- **Shared?** No. Every recipient below is a service provider processing on our behalf, which Play does not count as sharing. Nothing is sold, used for ads, or sent to partners: deal matching happens inside SpendVault, and a partner gets only a random click id when the user clicks an offer.
 - No ads, no advertising ID, no analytics SDK (the app is a TWA with no SDKs of its own).
 
 | Data type (Play category) | Collected | Required? | Purposes | Notes |
 |---|---|---|---|---|
-| Personal info: Name | Yes | Required | Account management, App functionality | |
-| Personal info: Email address | Yes | Required | Account management, App functionality, Developer communications | Alerts, summaries, opt-in PennyVault weekly email, password resets |
+| Personal info: Name | Yes | Required | Account management, App functionality | Optional business name in business mode |
+| Personal info: Email address | Yes | Required | Account management, App functionality, Developer communications | Alerts, summaries, opt-in PennyVault weekly email, password resets. Also emails the user types to invite a household member or an accountant |
 | Personal info: Phone number | Yes | Optional | App functionality | Only if the user links WhatsApp |
-| Financial info: Purchase history | Yes | Required | App functionality | Transactions (incl. pending bank rows) and receipt line items from forwarded statements, alerts, receipts, uploads, bank linking, manual cash entries |
-| Financial info: Other financial info | Yes | Optional | App functionality | Statement and linked-account balances, bank account metadata via Stripe Financial Connections (institution, account name, type/subtype, currency, last 4), card due dates/minimums/limits, budgets, goals and contributions, saving rules, streak freezes, net worth entries |
-| Financial info: User payment info | No | | | We never receive card or bank account numbers (last 4 only) or bank logins. Plus is bought on the website, never in the app; Stripe takes the card there |
+| Location: Approximate location | Yes | Optional | App functionality | **New 2026-12-30.** Only what the user types: an optional ZIP code for regional deal offers (Settings → Better deals, never sent to partners), and the city for a weather saving rule (rounded to ~1 km, US only; set up from PennyVault on the same account). No device GPS, no location permission |
+| Financial info: Purchase history | Yes | Required | App functionality | Transactions (incl. pending bank rows) and receipt line items (with item name/size keys for price comparison, duplicate flags) from forwarded statements, alerts, receipts, uploads, bank linking, manual cash entries |
+| Financial info: Other financial info | Yes | Optional | App functionality | Statement and linked-account balances; bank account metadata via Stripe Financial Connections (institution, account name, type/subtype, currency, last 4); card due dates, minimums, limits, statement closing dates and purchase APR (from statements or typed by the user); card rewards set-up per card; sign-up bonus trackers (bonus text, spend target, deadline); utilization alert level; budgets and budget-month start; goals (incl. "maybe buy" and bill goals), contributions (incl. which goal a "moved it" settles), saving rules, pauses, weekly cap, low-balance floor, payday split; streak freezes; net worth entries |
+| Financial info: User payment info | No | | | We never receive card or bank account numbers (last 4 only) or bank logins. Nothing is bought in the app |
 | Financial info: Credit score | No | | | |
 | Messages: Emails | Yes | Optional | App functionality | Only emails the user forwards to their SpendVault address (statements, alerts, receipts, Gmail/Outlook forwarding confirmations). Never the inbox |
 | Photos and videos: Photos | Yes | Optional | App functionality | Receipt photos the user takes, uploads or shares; deleted after reading unless kept |
 | Files and docs | Yes | Optional | App functionality | Statement PDFs/CSV/OFX and e-bills; deleted after reading unless kept |
-| App activity: Other user-generated content | Yes | Optional | App functionality | Notes, tags, splits, merchant rules, saved calculator inputs. Ask SpendVault questions are sent to Anthropic to answer and not stored (only token counts): mark "processed ephemerally" if Play asks |
+| App activity: Other user-generated content | Yes | Optional | App functionality | Notes, tags, splits, merchant and business rules, saved calculator inputs. Ask SpendVault questions are sent to Anthropic to answer and not stored (only token counts): mark "processed ephemerally" if Play asks |
 | App info and performance: Diagnostics | No | | | Server logs (IP, browser, path; ids and counts only) for security, 30 days; not an SDK collection |
-| Location, Contacts, Device or other IDs, Health, Audio, Calendar, Web history | No | | | |
+| Contacts, Device or other IDs, Health, Audio, Calendar, Web history, Search history | No | | | |
 
-Service providers (not "sharing"): Hetzner (hosting, Germany), Cloudflare (web, inbound email, encrypted backups), Anthropic (AI reading of statements/receipts it can't parse otherwise, categorisation fallback, Ask SpendVault; no training on API data), Stripe (bank linking through Financial Connections; website-only Plus billing), the email provider (org mailer: Resend, with AWS SES as overflow), Meta (WhatsApp, only if linked). Teller is coded but parked and off.
+Not collected by this app (PennyVault web only, same account; not declared here, declare on PennyVault if it ever ships to Play): web-push subscriptions, `pennyvault_state`, last-active time, friend/partner streak records, coach questions.
+
+Savings offers (0028) store **no user data** (an ops-managed list of account rates) and the page is dark. If `SAVINGS_OFFERS_ENABLED` is switched on, nothing above changes, but re-read the financial features declaration below first.
+
+Service providers (not "sharing"): Hetzner (hosting, Germany) and Contabo (US server), Cloudflare (web, inbound email, encrypted backups), Anthropic (AI reading of statements/receipts it can't parse otherwise, receipt item names, categorisation fallback, Ask SpendVault; no training on API data), Stripe (bank linking through Financial Connections; website-only billing), the email provider (org mailer: Resend, with AWS SES as overflow), Meta (WhatsApp, only if linked), US National Weather Service (gets only a rounded point for a weather rule, never a user). Teller is coded but parked and off.
 
 ### Financial features declaration
 
-- Category: **personal finance / budgeting and money management** (spending tracker, account aggregation with read-only bank data, goals). Pick the closest option(s) the form offers for budgeting/money management; select **none** of: personal loans or any lending/credit, earned-wage access, banking/deposit accounts, payments or money transfers, digital wallets, stock/crypto trading or investment advice, insurance.
-- SpendVault is **not a lender**, does **not hold or move money** (saving rules only keep a tally; the user moves money themselves) and takes **no payments in the app**. Partner offers link to the partner's own site; we may earn a commission.
+- Category: **personal finance / budgeting and money management** (spending tracker, account aggregation with read-only bank data, goals, information about the user's own credit cards). Pick the closest option(s) the form offers for budgeting/money management; select **none** of: personal loans or any lending/credit, earned-wage access, banking/deposit accounts, payments or money transfers, digital wallets, stock/crypto trading or investment advice, insurance.
+- SpendVault is **not a lender or card issuer**, does **not hold or move money** (saving rules only keep a tally; the user moves money themselves) and takes **no payments in the app**.
+- Card tools are information about cards the user already holds: dates, utilization, an interest estimate, fees, what the card earns, a balance-transfer calculator and a bonus tracker. No card applications, no card offers, no referral links, and no card the user doesn't hold is named (the only "new card" line is an unbranded flat-2 % example).
+- Better deals (live, `DEALS_ENABLED=on`) link to internet/mobile/energy partners' own sites, labelled "Sponsored"; we may earn a commission. Insurance is never offered.
+- Savings offers (bank/HYSA/CD rates with partner links) are **off**. Keep them off until the app is approved; before switching on, check whether Play then expects the "financial product referrals" answer and update this section.
 - Licence/registration documents: not applicable (no regulated financial activity).
 
 ### /privacy checked against reality (fixed 2026-12-03, same PR)
@@ -151,14 +184,38 @@ Service providers (not "sharing"): Hetzner (hosting, Germany), Cloudflare (web, 
 3. **Deletion timing:** section 8 now says deleted immediately (bank connections cancelled first), backups roll off within 30 days, matching /delete-account and `DELETE /me`.
 4. The previous Data safety draft missed the optional phone number (WhatsApp link) and bank account metadata; both are in the table above.
 
-Other App content answers: Ads = **no ads**; target audience = **18+ only** (not designed for children; /privacy section 11); not a news app; government app = no; health = no; content rating = IARC questionnaire (no violence, no gambling, no chat; shares no location; note that a user can choose to share transactions with household members and give an accountant read-only access, which some questionnaire versions count as "users can share information"); app access = restricted (sign-in needed), give reviewers a demo login with fabricated data.
+Other App content answers: Ads = **no ads**; target audience = **18+ only** (not designed for children; /privacy section 11); not a news app; government app = no; health = no; content rating = IARC questionnaire (no violence, no gambling; shares no location; note that a user can choose to share transactions with household members and give an accountant read-only access, which some questionnaire versions count as "users can share information"); app access = restricted (sign-in needed), give reviewers the demo login with fabricated data.
 
-## Manual checklist for Anil (Play Console)
+## Decisions for the owner before review
 
-0. **Before review:** make sure the web app with the /privacy fixes is deployed, and set up the reviewer demo account.
-1. **Create app:** "SpendVault by 3PandaLabs", App, Free, default language English (US); accept declarations.
-2. **App content:** privacy policy URL, account deletion URL, ads = no, app access (provide a demo login with fabricated data for reviewers, as RsvpVault did), target audience 18+, **IARC content rating questionnaire**, financial features declaration, **Data safety** (from the table above).
-3. **Store listing:** paste the short/full description, upload icon, feature graphic and screenshots (no prices).
-4. **Internal / closed testing:** create a release, upload the signed AAB (`spendvault-builds\spendvault-1.0.0.aab`, see AAB status at the top), release notes = "What's new" above; tester list = `3pandalabs@gmail.com`, `bhatnagar.prachi845@gmail.com`, `anil.s.sv@gmail.com`.
-5. **App signing:** Test and release → Setup → App signing → copy **all** SHA-256 fingerprints, add them to `web/src/app/.well-known/assetlinks.json/route.ts`, deploy the web app, check the Digital Asset Links URL above, then install from the test track: no URL bar = verified.
-6. **Countries:** United States only. Then promote to Production and submit for review (organization account: no 12-tester/14-day rule). Managed publishing as for the other apps.
+1. **Ask SpendVault (AI answers) inside the app.** Play's AI-generated content policy expects an in-app way to report offensive AI output. Either add a "Report this answer" link (small web PR) or hide Ask in app mode (`?source=twa`) like payments. Not advertised in the listing either way.
+2. **Better deals stay on** (`DEALS_ENABLED=on`, sponsored offers with a commission disclosure). Fine for Play as written; drop the listing bullet if you'd rather launch without them.
+3. **Reviewer demo account data:** needs the fabricated data listed under the shot list before screenshots and before review.
+
+## Manual checklist for the owner (Play Console, USA only)
+
+Same order as StoryVault, which passed setup in December 2026.
+
+0. **Before you start:** web app deployed with the current /privacy (it already covers ZIP, weather place, card tools); reviewer demo account seeded with fabricated data (shot list above); screenshots 1–6 and the feature graphic in `Documents\keys\spendvault-builds\store\`.
+1. **Create app:** "SpendVault by 3PandaLabs", App, Free, default language English (United States); accept the declarations.
+2. **Store settings / contact details:** email 3pandas@3pandalabs.com, phone +1 (332) 316-8453, website https://spendvault.3pandalabs.com. **Leave "Use legal business info" unticked**: ticking it publishes the LLC's street address on the listing.
+3. **App content, in this order:**
+   1. Privacy policy URL.
+   2. **App access → "All or some functionality is restricted"**, add instructions + the reviewer login. **The owner types the login** (from Claude memory `spendvault_play_reviewer_login`); never in git. Do this before Target audience: that page asks for the sign-in details first.
+   3. Ads: no.
+   4. Content rating: IARC questionnaire (answers above).
+   5. Target audience: 18+ only.
+   6. News: no. Government: no. Health: no.
+   7. **Financial features** declaration (section above).
+   8. **Data safety** from the table above. Click **"Save as draft"** on each step (otherwise the form loses answers), then submit at the end.
+   9. Account deletion URL: https://spendvault.3pandalabs.com/delete-account.
+4. **Main store listing:** name, short + full description, icon (`android/store_icon.png`), feature graphic, 6 screenshots. No prices.
+5. **Internal testing:** create a release, upload `C:\Users\Anil\Documents\keys\spendvault-builds\spendvault-1.0.0.aab` (versionCode 1, still valid, see AAB status), release notes = "What's new" above. Testers = the org's usual internal email list (in Play Console / Claude memory, not in git).
+6. **App signing → assetlinks (must happen before production):**
+   1. Play Console → Test and release → Setup → **App signing** → "Copy all certificate fingerprints" (the **App signing key SHA-256**, plus any extra key it lists).
+   2. Add each SHA-256 to `SHA256_CERT_FINGERPRINTS` in `web/src/app/.well-known/assetlinks.json/route.ts`, next to the upload key that's already there (don't remove it), at the `TODO(play-app-signing)` comment. One PR, then deploy the web app.
+   3. Check https://spendvault.3pandalabs.com/.well-known/assetlinks.json shows both fingerprints, and the Digital Asset Links URL under Signing lists the statement.
+   4. Install from the internal test link on a phone: **no URL bar** = verified. Also check sign-in, Plan page shows "Payments aren't available in the app." and no prices, Settings → Delete my account opens.
+7. **Countries/regions:** United States only (Production → Countries/regions). India comes later with Play billing (separate work).
+8. **Publishing overview → Managed publishing ON**, so approval doesn't go live by itself.
+9. Promote the release to Production and **send for review only after the owner's OK** (organization account: no 12-tester/14-day rule). When approved, publish from Publishing overview.
