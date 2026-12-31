@@ -23,6 +23,7 @@ export type StatementOptions = {
 
 const LINE_DATE = new RegExp(`^\\s*(${DATE_SRC}|\\d{1,2}/\\d{1,2}(?![/\\d]))`, "i");
 const TIME = /^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]m)?/i;
+const SERIAL = new RegExp(`^\\s*\\d{1,4}\\s{2,}(?=(?:${DATE_SRC})\\s)`, "i");
 
 // Lines that carry a date and an amount but are not transactions.
 const SUMMARY =
@@ -32,8 +33,8 @@ const CREDIT_HINT = /^(by|cr)\b|\/cr\/|\bcredit(ed)?\b|\bdeposit\b|\bsalary\b|\b
 const PAYMENT_HINT = /payment received|thank you|payment - thank|autopay payment|bbps payment/i;
 
 // Tried in priority order (each pattern across all lines before the next).
-const TOTAL_DUE = [/total amount due/i, /total dues?\b/i, /new balance/i, /total outstanding/i, /(?<!minimum |min\.? )amount due/i];
-const PREVIOUS = [/previous (statement )?balance/i, /opening balance/i, /balance b\/?f/i, /brought forward/i, /last statement balance/i];
+const TOTAL_DUE = [/total amount due/i, /total dues?\b/i, /total payment due/i, /new balance/i, /total outstanding/i, /(?<!minimum |min\.? |previous )amount due/i];
+const PREVIOUS = [/previous (statement )?balance/i, /previous amount due/i, /opening balance/i, /balance b\/?f/i, /brought forward/i, /last statement balance/i];
 const CLOSING = [/closing balance/i, /balance c\/?f/i, /carried forward/i];
 const MIN_DUE = [/minimum (amount|payment) due/i, /minimum due/i, /min\.? amt\.? due/i, /minimum payment/i];
 const CREDIT_LIMIT = [/(?<!available |cash )credit limit/i, /(?<!available )credit line/i, /total credit limit/i];
@@ -130,6 +131,12 @@ function labelValueOne(lines: string[], re: RegExp): number | null {
       for (let j = i + 1; j < Math.min(lines.length, i + 3); j++) {
         const vals = findAmounts(lines[j]);
         if (vals.length === cols.length) return signedValue(vals[idx]);
+        // Mixed value row ("3,519.00 Dr   180.00 Dr   31/10/2026"): same column count → that column.
+        const vcols = lines[j].split(/\s{2,}/).map((c) => c.trim()).filter(Boolean);
+        if (vals.length && vcols.length === cols.length) {
+          const own = findAmounts(vcols[idx]);
+          if (own.length === 1 && own[0].raw.trim().length >= vcols[idx].replace(/\s+/g, " ").length - 3) return signedValue(own[0]);
+        }
         if (vals.length) break;
       }
     }
@@ -163,7 +170,9 @@ function hasBalanceTable(lines: string[]): boolean {
 function cleanDescription(s: string, order: DateOrder): string {
   let d = s.replace(new RegExp(DATE_SRC, "gi"), " ").replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, " ");
   d = d.replace(/\s+/g, " ").trim();
-  // Trailing small integers are reward points / serials; leading long numbers are ref ids.
+  // Trailing small integers are reward points / serials; leading long numbers are ref ids;
+  // a trailing reference column (HDFC "Chq./Ref.No.", "N277260000000002") is dropped too.
+  d = d.replace(/(\s+[A-Z]{0,4}\d{10,})+$/, "");
   d = d.replace(/(\s+[+-]?\d{1,5})+$/, "").replace(/^(\d{6,}\s+)+/, "").replace(/^[-–|:.\s]+|[-–|:\s]+$/g, "");
   void order;
   return d.trim();
@@ -201,7 +210,10 @@ export function parseStatementText(text: string, opts: StatementOptions = {}): P
   let lastWasTxn = false;
   let continuations = 0;
 
-  for (const line of lines) {
+  for (const raw of lines) {
+    // ICICI detailed statements start each row with a serial number ("12   02/10/2026 ...").
+    const serial = raw.match(SERIAL);
+    const line = serial ? raw.slice(serial[0].length) : raw;
     const dm = line.match(LINE_DATE);
     if (!dm) {
       // Wrapped description (bank statements): a short wordy line right after a txn.
