@@ -12,7 +12,7 @@ import { APP_PAYMENTS_MESSAGE, useInAndroidApp } from "@/lib/appPayments";
 import { fmtDate, moneyExact } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
-import type { BillingPlans } from "@/lib/types";
+import type { BillingPlans, Me } from "@/lib/types";
 
 export default function PlanPage() {
   return (
@@ -28,6 +28,8 @@ function Plan() {
   const plans = useAsync(getBillingPlans, "billing-plans");
   // Android app (TWA): no checkout, no Customer Portal, no prices (lib/appPayments.ts).
   const inApp = useInAndroidApp();
+  // India users: never Stripe (API 409 billing_not_in_region); no prices, no Stripe copy.
+  const india = isIndiaPlan(me);
   // Back from Stripe Checkout: the webhook may land a moment after the redirect.
   useEffect(() => {
     if (status !== "success") return;
@@ -42,7 +44,7 @@ function Plan() {
       {status === "success" ? <p className="spa-in mb-4 rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-sm text-emerald-100">Thanks! Your payment went through. Plus turns on in a moment.</p> : null}
       {status === "cancelled" && !inApp ? <p className="spa-in mb-4 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-fg-muted">No charge made. You can upgrade any time.</p> : null}
       {plans.error ? <ErrorText>{errorMessage(plans.error)}</ErrorText> : !plans.data ? <Skeleton className="h-64 rounded-2xl" /> : <Body plans={plans.data} />}
-      {inApp ? null : (
+      {inApp || india ? null : (
         <p className="mt-6 text-xs text-fg-muted">
           Payments are handled by Stripe; we never see your card number. Cancel any time from &ldquo;Manage subscription&rdquo;: Plus stays on until the end of the period you paid for. Your data and exports stay
           available on Free.
@@ -53,12 +55,18 @@ function Plan() {
   );
 }
 
+/** India users (INR) see no Stripe prices, checkout or portal (ROUTES.md "India users"). */
+const isIndiaPlan = (me: Me) => me.billing?.available === false || me.baseCurrency === "INR";
+
+const INDIA_PLANS_MESSAGE = "Paid plans for India are coming soon. Everything on Free keeps working.";
+
 function Body({ plans }: { plans: BillingPlans }) {
   const { me } = useSession();
   const billing = me.billing;
   const isPlus = me.plan === "plus";
-  const cur = me.baseCurrency === "INR" ? "INR" : "USD";
-  const price = plans.prices[cur];
+  const india = isIndiaPlan(me);
+  const cur = "USD";
+  const price = plans.prices.USD;
   const inApp = useInAndroidApp();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,8 +93,28 @@ function Body({ plans }: { plans: BillingPlans }) {
         <p className="mt-2 max-w-xl text-sm text-fg-muted">
           While SpendVault is in early access, every feature is on for everyone, Plus features included. If that changes we&apos;ll tell you first, and nothing is ever charged without you choosing it.
         </p>
+        {india ? <p className="mt-3 text-sm text-fg-muted">{INDIA_PLANS_MESSAGE}</p> : null}
         <Features plans={plans} />
       </section>
+    );
+  }
+
+  if (india) {
+    return (
+      <div className="space-y-4">
+        <section className="spa-tile spa-glow spa-in rounded-2xl p-5 sm:p-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <Eyebrow>Your plan</Eyebrow>
+            {isPlus ? <Badge variant="good">Plus</Badge> : <Badge>Free</Badge>}
+          </div>
+          <p className="spa-display mt-2 text-2xl font-bold">{isPlus ? "SpendVault Plus" : "SpendVault Free"}</p>
+          <p className="mt-3 max-w-xl text-sm text-fg-muted">{INDIA_PLANS_MESSAGE}</p>
+        </section>
+        <Panel className="spa-in">
+          <PanelTitle>What you get</PanelTitle>
+          <Features plans={plans} />
+        </Panel>
+      </div>
     );
   }
 
@@ -135,6 +163,9 @@ function Body({ plans }: { plans: BillingPlans }) {
 }
 
 function Features({ plans }: { plans: BillingPlans }) {
+  const { me } = useSession();
+  // US-only features (bank linking, deals, savings offers) are not listed for India users.
+  const usOnly = new Set(isIndiaPlan(me) ? ["bank_sync", "deals", "savings_offers"] : []);
   return (
     <div className="mt-4 grid gap-4 sm:grid-cols-2">
       <div>
@@ -150,7 +181,7 @@ function Features({ plans }: { plans: BillingPlans }) {
       <div>
         <p className="mb-2 text-sm font-semibold">Plus adds</p>
         <ul className="space-y-1.5 text-sm text-fg-muted">
-          {plans.features.filter((f) => f.plan === "plus").map((f) => (
+          {plans.features.filter((f) => f.plan === "plus" && !usOnly.has(f.key)).map((f) => (
             <li key={f.key} className="flex gap-2">
               <Sparkles className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden /> {f.label}
             </li>

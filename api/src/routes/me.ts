@@ -37,6 +37,7 @@ import { parseSplit } from "../lib/insights/paydaySplit.js";
 import { notifyPartner } from "../lib/pennyvault/db.js";
 import { pushEnabled } from "../lib/push/db.js";
 import { inUsBounds, PLACE_MAX, round2coord } from "../lib/insights/weather.js";
+import { regionFeatures } from "../lib/region.js";
 
 function csvReply(reply: FastifyReply, filename: string, csv: string) {
   return reply
@@ -62,6 +63,7 @@ async function meView(u: UserRow) {
     exists(sql`SELECT (EXISTS (SELECT 1 FROM forwarding_confirmations WHERE user_id = ${u.id})
                     OR EXISTS (SELECT 1 FROM documents WHERE user_id = ${u.id} AND source = 'email')) AS e`),
   ]);
+  const region = regionFeatures(u.baseCurrency);
   return {
     ...userView(u),
     forwardingAddress: forwardingAddress(u),
@@ -74,12 +76,15 @@ async function meView(u: UserRow) {
     llmEnabled: Boolean(env.ANTHROPIC_API_KEY),
     ...billingSummary(u),
     // bankLinking: BANK_LINKING lets this user see "Connect your bank" (lib/bank/gate.ts) and a provider is configured.
+    // India users never get the US-only features (lib/region.ts), whatever the env flags say.
     features: {
       household: householdEnabled(),
-      deals: env.DEALS_ENABLED,
-      savingsOffers: env.SAVINGS_OFFERS_ENABLED, // 0028
-      bankLinking: bankAllowedFor({ id: u.id, email: u.email }) && bankProvider() !== null,
+      deals: env.DEALS_ENABLED && region.deals,
+      savingsOffers: env.SAVINGS_OFFERS_ENABLED && region.savingsOffers, // 0028
+      bankLinking: region.bankLinking && bankAllowedFor({ id: u.id, email: u.email }) && bankProvider() !== null,
       push: pushEnabled(), // 0015: VAPID keys set
+      cardCatalog: region.cardCatalog,
+      weatherRules: region.weatherRules,
     },
     household: await householdSummary(u.id),
     // Businesses that shared read-only access with this user (the "Viewing <business>" switcher).
@@ -225,6 +230,11 @@ export async function meRoutes(fastify: FastifyInstance) {
     async (req, reply) => {
       const { monthlyBudget, businessName, weatherLocation, monthStart, weeklyMoveCap, rulesPaused, lowBalanceFloor, floorAccountId, ...rest } = req.body;
       if (weatherLocation && !inUsBounds(round2coord(weatherLocation.lat), round2coord(weatherLocation.lon))) return reply.code(400).send({ error: "unsupported_location", code: "VALIDATION" });
+      if (weatherLocation) {
+        // Weather rules are US only (NWS): India users can't set a place (lib/region.ts).
+        const cur = rest.baseCurrency ?? (await loadUser(req.userId!))?.baseCurrency;
+        if (!regionFeatures(cur).weatherRules) return reply.code(400).send({ error: "unsupported_region", code: "VALIDATION" });
+      }
       let safety: Partial<typeof users.$inferInsert> = {};
       if (weeklyMoveCap !== undefined || rulesPaused !== undefined || lowBalanceFloor !== undefined || floorAccountId !== undefined) {
         const cur = await loadUser(req.userId!);

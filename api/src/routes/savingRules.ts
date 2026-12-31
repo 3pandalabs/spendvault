@@ -50,6 +50,7 @@ import { addDays, daysBetween } from "../lib/insights/util.js";
 import { notifyPartner } from "../lib/pennyvault/db.js";
 import { checkSplit, MAX_SPLIT_LINES } from "../lib/insights/paydaySplit.js";
 import { todayFor } from "../lib/userTime.js";
+import { regionFeatures } from "../lib/region.js";
 
 const UUID = z.string().uuid();
 const amountNum = z.number().finite().min(0).max(1e9);
@@ -248,6 +249,8 @@ export async function savingRuleRoutes(fastify: FastifyInstance) {
       const [count] = await db.select({ n: sql<number>`count(*)::int` }).from(savingRules).where(eq(savingRules.userId, userId));
       if ((count?.n ?? 0) >= MAX_SAVING_RULES) throw invalid("too_many_rules");
       if (rule.kind === "weather") {
+        // NWS data is US only (lib/region.ts).
+        if (!regionFeatures(currency).weatherRules) throw invalid("unsupported_region");
         const [u] = await db.select({ lat: users.weatherLat, lon: users.weatherLon }).from(users).where(eq(users.id, userId)).limit(1);
         if (!u || u.lat === null || u.lon === null) throw invalid("location_required");
       }

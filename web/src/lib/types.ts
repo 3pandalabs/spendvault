@@ -64,7 +64,7 @@ export type Me = User & {
   setup: { hasDocuments: boolean; hasPasswords: boolean; forwardingConfirmed: boolean };
   llmEnabled: boolean;
   /** Server feature flags. deals = DEALS_ENABLED (off by default); bankLinking = the API's BANK_LINKING flag lets this user see "Connect your bank (beta)". */
-  features?: { household: boolean; deals?: boolean; savingsOffers?: boolean; bankLinking?: boolean };
+  features?: { household: boolean; deals?: boolean; savingsOffers?: boolean; bankLinking?: boolean; push?: boolean; cardCatalog?: boolean; weatherRules?: boolean };
   household?: { id: string; name: string; memberCount: number } | null;
   /** Effective plan: always "plus" while billing is off. */
   plan?: Plan;
@@ -104,6 +104,8 @@ export type Plan = "free" | "plus";
 export type PlusFeature = "ask" | "household" | "digests" | "unlimited_budgets" | "unlimited_goals" | "tax_export" | "price_tracker" | "business" | "deals" | "bank_sync" | "card_rewards_history" | "card_history" | "signup_bonus" | "savings_offers";
 export type BillingState = {
   enabled: boolean;
+  /** false for India users: no Stripe prices, checkout or portal. */
+  available?: boolean;
   status: string | null;
   interval: "month" | "year" | null;
   renewsAt: string | null;
@@ -114,7 +116,8 @@ export type BillingState = {
 };
 export type BillingPlans = {
   enabled: boolean;
-  prices: Record<"USD" | "INR", { month: number; year: number }>;
+  /** Stripe prices: USD only (India users never see a Stripe price). */
+  prices: { USD: { month: number; year: number } };
   features: Array<{ key: PlusFeature; label: string; plan: Plan }>;
   freeCore: string[];
   freeLimits: { budgets: number; goals: number };

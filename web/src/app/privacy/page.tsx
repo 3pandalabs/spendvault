@@ -30,7 +30,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="December 4, 2026"
+      updated="December 30, 2026"
       toc={TOC}
       intro={
         <>
@@ -256,7 +256,11 @@ export default function PrivacyPage() {
           settings. We record when they last looked so you can see it, and you can remove their access at any time.
         </p>
         <H3>PDF passwords</H3>
-        <p>Passwords you save so we can open locked statement PDFs, stored encrypted, as described in section 7.</p>
+        <p>
+          Passwords you save so we can open locked statement PDFs, stored encrypted, as described in section 7. If you type a password just for one
+          file and don&apos;t tick &ldquo;save&rdquo;, we use it only to open that file and then forget it: it is never stored in our database or logs
+          (while the file waits in our processing queue the password is kept encrypted).
+        </p>
         <H3>WhatsApp number (only if you link it)</H3>
         <p>
           If you link WhatsApp, we store your phone number so we can match files you send to your account, plus the messages and files you
@@ -510,7 +514,17 @@ export default function PrivacyPage() {
 
       <Section id="rights" title="10. Your rights in India (DPDP Act)">
         <p>
-          This section is for users in India (accounts using Indian rupees). The Digital Personal Data Protection Act, 2023 gives you the right
+          This section is for users in India (accounts using Indian rupees).
+        </p>
+        <p>
+          <strong>Consent and purpose.</strong> You give consent when you create an account and each time you send us a statement, alert, receipt
+          or file. We use that data only to run SpendVault for you: read your transactions, categorise them and show your dashboard, alerts,
+          budgets and reminders (section 4). We don&apos;t sell it, we don&apos;t use it for advertising, and we don&apos;t share it with anyone
+          except the service providers in section 6, who process it only for us. Bank linking, partner deals and savings offers are not offered in
+          India, so none of your data goes to those partners.
+        </p>
+        <p>
+          The Digital Personal Data Protection Act, 2023 gives you the right
           to access a summary of your personal data, to correct and complete it, to have it erased, to nominate someone to exercise your rights
           if you die or become incapacitated, and to grievance redressal. You can withdraw consent at any time by deleting your account; this
           doesn&apos;t affect processing that happened before.
@@ -534,8 +548,8 @@ export default function PrivacyPage() {
           </li>
         </UL>
         <p>
-          For anything else, email <Mail to={PRIVACY_EMAIL} />. We answer within 30 days. If you&apos;re not satisfied, you can complain to the Data Protection
-          Board of India.
+          <strong>Grievances.</strong> For access, correction, erasure, nomination or any complaint, email our Grievance Officer at{" "}
+          <Mail to={PRIVACY_EMAIL} />. We answer within 30 days. If you&apos;re not satisfied, you can complain to the Data Protection Board of India.
         </p>
       </Section>
 

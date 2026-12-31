@@ -18,6 +18,7 @@ import { ACCOUNTS, CONNECT_SUCCESS, WEBHOOK_TXNS } from "../fixtures/teller.js";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
+const INDIA = "33333333-3333-4333-8333-333333333333";
 const ALICE_CONN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SECRET = "test-secret-test-secret-test-secret";
 const TOKEN = CONNECT_SUCCESS.accessToken;
@@ -97,7 +98,7 @@ beforeAll(async () => {
     makeBankRoutes({
       mode: () => state.mode,
       allowed: (u) => bankLinkingAllowed(state.mode, state.allow, u),
-      gateUser: async (id) => ({ id, email: `${id}@x.com` }),
+      gateUser: async (id) => ({ id, email: `${id}@x.com`, baseCurrency: id === INDIA ? "INR" : "USD" }),
       hasBankSync: async () => true,
       provider: () => provider,
       providerFor: (name) => (name === "teller" ? provider : null),
@@ -161,6 +162,15 @@ describe("bank routes", () => {
     expect((await app.inject({ method: "GET", url: "/bank/connections" })).statusCode).toBe(401);
     expect((await app.inject({ method: "GET", url: "/bank/connections", headers: as(BOB) })).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: "/bank/connections", headers: as(ALICE) })).statusCode).toBe(200);
+  });
+
+  it("India users (INR) → 404 in every mode, even allowlisted (Financial Connections is US only)", async () => {
+    state.mode = "pilot";
+    state.allow = new Set([INDIA]);
+    expect((await app.inject({ method: "GET", url: "/bank/connections", headers: as(INDIA) })).statusCode).toBe(404);
+    state.mode = "on";
+    expect((await app.inject({ method: "GET", url: "/bank/connections", headers: as(INDIA) })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/bank/config", headers: as(INDIA) })).statusCode).toBe(404);
   });
 
   it("another user's connection → 404 (scoped by user id), own → revoked", async () => {

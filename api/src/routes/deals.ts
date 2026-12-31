@@ -18,6 +18,7 @@ import { makeClickToken, readClickToken } from "../lib/deals/clickToken.js";
 import { matchDeals, outboundUrl, totalSavings } from "../lib/deals/match.js";
 import type { DealsStore } from "../lib/deals/db.js";
 import { addDays } from "../lib/insights/util.js";
+import { regionFeatures } from "../lib/region.js";
 
 export type DealsConfig = {
   enabled: boolean;
@@ -69,6 +70,10 @@ export function dealsRoutesWith(store: DealsStore, cfg: DealsConfig) {
       if (!cfg.enabled) return off(reply);
     };
     const user = [gate, requireAuth];
+    const inRegion = async (userId: string) => {
+      const s = await store.userSettings(userId);
+      return Boolean(s && regionFeatures(s.currency).deals);
+    };
 
     // ------------------------------------------------------------ user routes
 
@@ -76,6 +81,8 @@ export function dealsRoutesWith(store: DealsStore, cfg: DealsConfig) {
       if (!cfg.enabled) return off(reply);
       const s = await store.userSettings(req.userId!);
       if (!s) return reply.code(401).send({ error: "not_authenticated" });
+      // US offers only: India users get nothing (lib/region.ts).
+      if (!regionFeatures(s.currency).deals) return off(reply);
       const base = { currency: s.currency, zip: s.zip, minMonthlySavings: cfg.minMonthlySavings, labels: BILL_LABELS };
       if (s.hidden) return { ...base, hidden: true, bills: [], totals: { monthly: 0, yearly: 0, billsWithDeals: 0 } };
       const [txns, offers, dismissed] = await Promise.all([
@@ -103,12 +110,14 @@ export function dealsRoutesWith(store: DealsStore, cfg: DealsConfig) {
 
     app.post("/deals/:offerId/dismiss", { preHandler: user, schema: { params: z.object({ offerId: UUID }) } }, async (req, reply) => {
       if (!cfg.enabled) return off(reply);
+      if (!(await inRegion(req.userId!))) return off(reply);
       if (!(await store.dismiss(req.userId!, req.params.offerId))) return off(reply);
       return reply.code(204).send();
     });
 
     app.delete("/deals/dismissals", { preHandler: user }, async (req, reply) => {
       if (!cfg.enabled) return off(reply);
+      if (!(await inRegion(req.userId!))) return off(reply);
       await store.restoreDismissed(req.userId!);
       return reply.code(204).send();
     });

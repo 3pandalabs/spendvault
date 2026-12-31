@@ -11,6 +11,7 @@ process.env.JWT_SECRET ??= "test-secret-test-secret-test-secret";
 process.env.DATA_KEY ??= "0".repeat(64);
 
 const USER = "11111111-1111-4111-8111-111111111111";
+const INDIA_USER = "33333333-3333-4333-8333-333333333333";
 const OFFER = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const AFF = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 const KEY = "c".repeat(64);
@@ -46,7 +47,8 @@ function fakeStore() {
   };
   const txns: Txn[] = monthly("Verizon Wireless", "telecom", "2026-06", [85, 85, 85, 85, 85, 85]).map((t) => ({ ...t, currency: "USD" }));
   const store: DealsStore = {
-    userSettings: async (id) => (id === USER ? { currency: "USD", zip: ZIP, hidden: s.hidden, today: "2026-11-20" } : null),
+    userSettings: async (id) =>
+      id === USER ? { currency: "USD", zip: ZIP, hidden: s.hidden, today: "2026-11-20" } : id === INDIA_USER ? { currency: "INR", zip: null, hidden: false, today: "2026-11-20" } : null,
     loadTxns: async () => txns,
     offers: async ({ activeOnly }) => s.offers.filter((o) => !activeOnly || o.active),
     dismissed: async () => new Set(s.dismissed),
@@ -110,6 +112,17 @@ describe("DEALS_ENABLED off", () => {
     for (const url of ["/deals", "/deals/dismissals"]) expect((await off.inject({ method: url === "/deals" ? "GET" : "DELETE", url })).statusCode).toBe(404);
     expect(offState.clicks).toEqual([]);
     expect(offState.dismissed.size).toBe(0);
+  });
+});
+
+describe("India users (INR)", () => {
+  it("every user deals route is 404: the offers are US only", async () => {
+    const { signAccessToken } = await import("../../src/auth/jwt.js");
+    const india = { authorization: `Bearer ${signAccessToken({ sub: INDIA_USER })}` };
+    expect((await on.inject({ method: "GET", url: "/deals", headers: india })).statusCode).toBe(404);
+    expect((await on.inject({ method: "POST", url: `/deals/${OFFER}/dismiss`, headers: india })).statusCode).toBe(404);
+    expect((await on.inject({ method: "DELETE", url: "/deals/dismissals", headers: india })).statusCode).toBe(404);
+    expect(state.dismissed.size).toBe(0);
   });
 });
 

@@ -25,6 +25,7 @@ vi.mock("../../src/db/index.js", async () => {
 import Fastify, { type FastifyError } from "fastify";
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from "fastify-type-provider-zod";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import { eq } from "drizzle-orm";
 import { db } from "../../src/db/index.js";
 import { users } from "../../src/db/schema.js";
 import { authPlugin } from "../../src/auth/plugin.js";
@@ -46,7 +47,8 @@ async function buildApp(cfg: { enabled: boolean; adminToken: string }) {
     if (err.validation) return reply.code(400).send({ error: err.message || "invalid_request", code: "VALIDATION" });
     return reply.code(err.statusCode ?? 500).send({ error: String(err.message) });
   });
-  await app.register(savingsOffersRoutesWith(dbSavingsOffersStore, { ...cfg, now: () => NOW }));
+  const currencyOf = async (id: string) => (await db.select({ c: users.baseCurrency }).from(users).where(eq(users.id, id)).limit(1))[0]?.c ?? null;
+  await app.register(savingsOffersRoutesWith(dbSavingsOffersStore, { ...cfg, now: () => NOW, currencyOf }));
   await app.ready();
   return app;
 }
@@ -56,6 +58,7 @@ let on: App;
 let off: App;
 let noToken: App;
 let auth: Record<string, string>;
+let authIndia: Record<string, string>;
 const ops = { authorization: `Bearer ${TOKEN}` };
 
 const offer = (slug: string, o: Record<string, unknown> = {}) => ({
@@ -79,6 +82,8 @@ beforeAll(async () => {
   noToken = await buildApp({ enabled: true, adminToken: "" });
   const [u] = await db.insert(users).values({ email: "so@example.com", passwordHash: "x", displayName: "T", inboundToken: `so${Date.now()}`, baseCurrency: "USD" }).returning();
   auth = { authorization: `Bearer ${signAccessToken({ sub: u.id })}` };
+  const [inr] = await db.insert(users).values({ email: "so-in@example.com", passwordHash: "x", displayName: "T", inboundToken: `soin${Date.now()}`, baseCurrency: "INR" }).returning();
+  authIndia = { authorization: `Bearer ${signAccessToken({ sub: inr.id })}` };
 });
 
 describe("savings offers", () => {
@@ -94,6 +99,10 @@ describe("savings offers", () => {
     const r = await off.inject({ method: "GET", url: "/ops/savings-offers", headers: ops });
     expect(r.statusCode).toBe(200);
     expect(r.json().enabled).toBe(false);
+  });
+
+  it("India users (INR) get 404: US accounts only", async () => {
+    expect((await on.inject({ method: "GET", url: "/savings-offers", headers: authIndia })).statusCode).toBe(404);
   });
 
   it("flag on still needs a signed-in user", async () => {

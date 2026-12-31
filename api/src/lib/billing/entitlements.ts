@@ -5,9 +5,11 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { db } from "../../db/index.js";
 import { users } from "../../db/schema.js";
 import { env } from "../../env.js";
+import { stripeBillingAllowed } from "../region.js";
 import { effectivePlan, featureMap, hasFeature, limitsFor, plusRequired, type Plan, type PlanFields, type PlusFeature } from "../plan.js";
 
 type UserPlanRow = PlanFields & {
+  baseCurrency: string;
   planInterval: string | null;
   planCancelAtPeriodEnd: boolean;
   stripeCustomerId: string | null;
@@ -47,6 +49,8 @@ export function billingSummary(u: UserPlanRow) {
     plan,
     billing: {
       enabled: env.BILLING,
+      // false for India users: no Stripe prices, checkout or portal (lib/region.ts).
+      available: stripeBillingAllowed(u.baseCurrency),
       status: env.BILLING ? u.planStatus : null,
       interval: env.BILLING && (u.planInterval === "month" || u.planInterval === "year") ? u.planInterval : null,
       renewsAt: env.BILLING && u.planRenewsAt ? u.planRenewsAt.toISOString() : null,

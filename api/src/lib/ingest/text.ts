@@ -96,10 +96,12 @@ export function inferDateOrder(samples: string[], fallback: DateOrder): DateOrde
 /**
  * A money amount with exactly 2 decimals (statements always print paise/cents),
  * Indian (1,23,456.78) or Western (123,456.78) grouping, optional sign,
- * currency symbol, parentheses and a trailing Cr/Dr marker.
+ * currency symbol, parentheses and a trailing Cr/Dr marker. SBI Card prints a
+ * single capital " C" / " D" after the amount instead; that is read too (only
+ * as a standalone letter, so "D" in a following word never counts).
  */
 export const amountFinder = () =>
-  /(?<![\w.,/:-])(-|\+)?\(?(?:₹|Rs\.?|INR|USD|\$)?\s?(-)?(\d{1,3}(?:,\d{2,3})+|\d+)\.(\d{2})\)?(?:\s?(Cr|CR|cr|Dr|DR|dr)\b)?(?![\d,]|\.\d)/g;
+  /(?<![\w.,/:-])(-|\+)?\(?(?:₹|Rs\.?|INR|USD|\$)?\s?(-)?(\d{1,3}(?:,\d{2,3})+|\d+)\.(\d{2})\)?(?:\s?(Cr|CR|cr|Dr|DR|dr)\b|\s(C|D)(?![\w.&'/-]))?(?![\d,]|\.\d)/g;
 
 export type AmountToken = { value: number; negative: boolean; marker: "cr" | "dr" | null; index: number; end: number; raw: string };
 
@@ -108,7 +110,8 @@ export function findAmounts(text: string): AmountToken[] {
   for (const m of text.matchAll(amountFinder())) {
     const value = Number(`${m[3].replace(/,/g, "")}.${m[4]}`);
     const negative = m[1] === "-" || m[2] === "-" || (m[0].includes("(") && m[0].includes(")"));
-    const marker = m[5] ? (m[5].toLowerCase() as "cr" | "dr") : null;
+    const mk = m[5] ?? m[6];
+    const marker = mk ? (mk.toLowerCase().startsWith("c") ? "cr" : "dr") : null;
     out.push({ value, negative, marker, index: m.index ?? 0, end: (m.index ?? 0) + m[0].length, raw: m[0] });
   }
   return out;
@@ -148,11 +151,15 @@ export function parseLooseAmount(raw: unknown): { value: number; negative: boole
 /** Card / account last 4 from free text. */
 export function findLast4(text: string): string | null {
   const masked = text.match(/(?:[xX*•]{2,}[\s-]?)+(\d{4})(?!\d)/);
+  // A bank statement's own account number printed BEFORE any masked number (e.g. a
+  // debit card in a POS narration further down) wins over that masked number.
+  const account = text.match(/(?:account\s*(?:no\.?|number)|a\/c\s*(?:no\.?)?)\s*[:.-]?\s*[_']?(\d{8,20})(?!\d)/i);
+  if (account && account.index !== undefined && (!masked || masked.index === undefined || account.index < masked.index)) return account[1].slice(-4);
   if (masked) return masked[1];
   const ending = text.match(/ending\s*(?:in|with)?\s*[:-]?\s*(\d{4})(?!\d)/i);
   if (ending) return ending[1];
   // "Card No: 4893 7712 3456 4417" / "Account Number 00000012345678901": last 4 of the run.
-  const labelled = text.match(/(?:card\s*(?:no\.?|number|num)|account\s*(?:no\.?|number)|a\/c\s*(?:no\.?)?)\s*[:.-]?\s*(\d[\d\s-]{2,30}\d)(?![\d])/i);
+  const labelled = text.match(/(?:card\s*(?:no\.?|number|num)|account\s*(?:no\.?|number)|a\/c\s*(?:no\.?)?)\s*[:.-]?\s*[_']?(\d[\d\s-]{2,30}\d)(?![\d])/i);
   if (labelled) {
     const digits = labelled[1].replace(/\D/g, "");
     if (digits.length >= 4) return digits.slice(-4);

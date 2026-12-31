@@ -13,6 +13,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { requireAuth } from "../auth/plugin.js";
+import { regionFeatures } from "../lib/region.js";
 import type { SavingsOffersStore } from "../lib/savingsOffers/db.js";
 import { rankSavingsOffers, SAVINGS_INSURERS, SAVINGS_KINDS, SAVINGS_MAX_AGE_DAYS, SAVINGS_NETWORKS } from "../lib/savingsOffers/rank.js";
 
@@ -22,6 +23,8 @@ export type SavingsOffersConfig = {
   adminToken: string;
   /** Clock override for tests. */
   now?: () => Date;
+  /** The caller's base currency (India users → 404: US accounts only, lib/region.ts). */
+  currencyOf: (userId: string) => Promise<string | null>;
 };
 
 const httpsUrl = z
@@ -73,6 +76,7 @@ export function savingsOffersRoutesWith(store: SavingsOffersStore, cfg: SavingsO
       { preHandler: [gate, requireAuth], schema: { querystring: z.object({ kind: z.enum(SAVINGS_KINDS).optional() }) } },
       async (req, reply) => {
         if (!cfg.enabled) return off(reply);
+        if (!regionFeatures(await cfg.currencyOf(req.userId!)).savingsOffers) return off(reply);
         const t = today();
         const items = rankSavingsOffers(await store.offers(), { today: t, kind: req.query.kind });
         return { today: t, maxAgeDays: SAVINGS_MAX_AGE_DAYS, items };

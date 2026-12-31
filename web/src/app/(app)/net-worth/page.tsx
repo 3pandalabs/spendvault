@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { addNetWorthItem, deleteNetWorthItem, errorMessage, getNetWorth, setAccountInNetWorth, updateNetWorthItem } from "@/lib/api";
 import { fmtDate, fmtTimestamp, money } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
+import { useSession } from "@/lib/session";
 import type { NetWorth, NetWorthItem, NetWorthItemType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +48,8 @@ export default function NetWorthPage() {
 }
 
 function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
+  // Bank linking is US only and behind a flag (GET /me features.bankLinking).
+  const bankLinking = Boolean(useSession().me.features?.bankLinking);
   const cur = n.currency;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -116,8 +119,8 @@ function Body({ n, reload }: { n: NetWorth; reload: () => void }) {
             No card or bank accounts yet.{" "}
             <Link href="/documents" className="text-accent-strong hover:underline">
               Add a statement
-            </Link>{" "}
-            or connect your bank and its balance shows up here.
+            </Link>
+            {bankLinking ? " or connect your bank" : ""} and its balance shows up here.
           </p>
         ) : (
           <>
