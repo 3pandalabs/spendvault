@@ -44,7 +44,7 @@ export function CardRewardsSection() {
   if (!r.cards.length) {
     return (
       <Panel className="spa-in" style={delay(0.1)}>
-        <RewardsTitle asOf={cat.asOf} />
+        <RewardsTitle asOf={cat.asOf} hasCatalog={cat.items.length > 0} />
         <p className="text-sm text-fg-muted">No credit cards yet. Once a card statement or alert comes in, you can set its rewards here.</p>
       </Panel>
     );
@@ -58,12 +58,14 @@ export function CardRewardsSection() {
   );
 }
 
-function RewardsTitle({ asOf }: { asOf: string }) {
+// India users get an empty catalog (US cards only, ROUTES.md "India users"): custom rates only, ₹ / paise wording.
+function RewardsTitle({ asOf, hasCatalog }: { asOf: string; hasCatalog: boolean }) {
   return (
     <PanelTitle
       aside={
         <InfoTip label="About these estimates">
-          Estimates from the rates you set and your card spending in the last 90 days. Catalog rates as of {fmtDate(asOf)} are simplified (rotating and activation bonuses count at the base rate); check your card&apos;s terms. Nothing here is an offer or advice.
+          Estimates from the rates you set and your card spending in the last 90 days.{" "}
+          {hasCatalog ? <>Catalog rates as of {fmtDate(asOf)} are simplified (rotating and activation bonuses count at the base rate); check your card&apos;s terms. </> : null}Nothing here is an offer or advice.
         </InfoTip>
       }
     >
@@ -80,7 +82,7 @@ function RewardsCardsPanel({ r, catalog, onChange }: { r: CardRewards; catalog: 
   const cur = r.currency;
   return (
     <Panel className="spa-in" style={delay(0.1)}>
-      <RewardsTitle asOf={catalog.asOf} />
+      <RewardsTitle asOf={catalog.asOf} hasCatalog={catalog.items.length > 0} />
       <ul className="space-y-3">
         {r.cards.map((c) => (
           <li key={c.accountId} className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
@@ -102,6 +104,7 @@ function RewardsCardsPanel({ r, catalog, onChange }: { r: CardRewards; catalog: 
             {editing === c.accountId ? (
               <RewardsEditor
                 c={c}
+                cur={cur}
                 catalog={catalog}
                 onDone={() => {
                   setEditing(null);
@@ -197,9 +200,12 @@ const num = (s: string): number | null => {
   return Number.isFinite(n) ? n : NaN;
 };
 
-function RewardsEditor({ c, catalog, onDone, onCancel }: { c: CardRewardsCard; catalog: CardCatalog; onDone: () => void; onCancel: () => void }) {
+function RewardsEditor({ c, cur, catalog, onDone, onCancel }: { c: CardRewardsCard; cur: string; catalog: CardCatalog; onDone: () => void; onCancel: () => void }) {
   const p = c.profile;
-  const [key, setKey] = useState<string>(p ? (p.catalogKey ?? "custom") : (c.suggestedCatalogKey ?? ""));
+  const hasCatalog = catalog.items.length > 0;
+  const [key, setKey] = useState<string>(p ? (p.catalogKey ?? "custom") : (c.suggestedCatalogKey ?? (hasCatalog ? "" : "custom")));
+  const inr = cur === "INR";
+  const perUnit = inr ? "per ₹1" : "per $1";
   const entry = catalog.items.find((x) => x.key === key);
   const [unit, setUnit] = useState<RewardUnit>(p?.rewardUnit ?? "cashback");
   const [base, setBase] = useState(p && !p.catalogKey ? String(p.baseRate) : "1");
@@ -263,6 +269,7 @@ function RewardsEditor({ c, catalog, onDone, onCancel }: { c: CardRewardsCard; c
   const id = (s: string) => `rw-${c.accountId}-${s}`;
   return (
     <div className="mt-3 space-y-3 border-t border-white/10 pt-3">
+      {hasCatalog ? (
       <div className="space-y-1.5">
         <label htmlFor={id("card")} className="text-sm font-medium text-zinc-300">
           Which card is this?
@@ -283,6 +290,9 @@ function RewardsEditor({ c, catalog, onDone, onCancel }: { c: CardRewardsCard; c
           <option value="custom">Not listed: enter my card&apos;s rates</option>
         </select>
       </div>
+      ) : (
+        <p className="text-sm text-fg-muted">Enter your card&apos;s reward rates from its terms.</p>
+      )}
 
       {entry ? (
         <div className="space-y-1 text-xs text-fg-muted">
@@ -303,12 +313,12 @@ function RewardsEditor({ c, catalog, onDone, onCancel }: { c: CardRewardsCard; c
               </label>
               <select id={id("unit")} className={selectClass} value={unit} onChange={(e) => setUnit(e.target.value as RewardUnit)}>
                 <option value="cashback">Cash back (%)</option>
-                <option value="points">Points or miles (per $1)</option>
+                <option value="points">Points or miles ({perUnit})</option>
               </select>
             </div>
             <div className="space-y-1.5">
               <label htmlFor={id("base")} className="text-sm font-medium text-zinc-300">
-                Base rate {unit === "cashback" ? "(%)" : "(points per $1)"}
+                Base rate {unit === "cashback" ? "(%)" : `(points ${perUnit})`}
               </label>
               <Input id={id("base")} inputMode="decimal" value={base} onChange={(e) => setBase(e.target.value)} />
             </div>
@@ -338,7 +348,7 @@ function RewardsEditor({ c, catalog, onDone, onCancel }: { c: CardRewardsCard; c
           {showPoints ? (
             <div className="space-y-1.5">
               <label htmlFor={id("pv")} className="text-sm font-medium text-zinc-300">
-                One point is worth (¢)
+                One point is worth ({inr ? "paise" : "¢"})
               </label>
               <Input id={id("pv")} inputMode="decimal" value={pointValue} onChange={(e) => setPointValue(e.target.value)} />
             </div>
