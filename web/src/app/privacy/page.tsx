@@ -163,7 +163,8 @@ export default function PrivacyPage() {
         <H3>Ask SpendVault (only if you use it)</H3>
         <p>
           We record that you asked a question and how many AI tokens it used, so we can apply the daily limit and watch costs. We don&apos;t
-          store your questions or the answers.
+          store your questions or the answers. If you use &ldquo;Report&rdquo; on an answer, we email ourselves the reason you picked, your
+          comment (if any), your account id and the time, so we can look into it. The question and the answer aren&apos;t included.
         </p>
         <H3>PennyVault habit coach (only if you use it)</H3>
         <p>

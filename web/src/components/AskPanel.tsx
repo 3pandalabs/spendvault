@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, ask, errorMessage, getAskUsage, isPlusRequired } from "@/lib/api";
 import { PlusRequiredNote } from "./plus";
+import { ReportAnswer } from "./ReportAnswer";
 import { useAsync } from "@/lib/hooks";
 import type { AskTurn } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -82,6 +83,11 @@ export function AskPanel() {
                   )}
                 >
                   {t.text}
+                  {t.role === "assistant" ? (
+                    <div className="whitespace-normal">
+                      <ReportAnswer feature="ask" />
+                    </div>
+                  ) : null}
                 </li>
               ))}
               {busy ? (

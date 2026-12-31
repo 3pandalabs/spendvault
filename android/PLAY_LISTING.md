@@ -188,7 +188,7 @@ Other App content answers: Ads = **no ads**; target audience = **18+ only** (not
 
 ## Decisions for the owner before review
 
-1. **Ask SpendVault (AI answers) inside the app.** Play's AI-generated content policy expects an in-app way to report offensive AI output. Either add a "Report this answer" link (small web PR) or hide Ask in app mode (`?source=twa`) like payments. Not advertised in the listing either way.
+1. **Ask SpendVault (AI answers) inside the app: decided, kept on with an in-app Report option (2026-12-30).** Play's AI-generated content policy expects an in-app way to report offensive AI output: every Ask answer has a "Report" link (flag icon) with reasons Wrong or misleading / Offensive / Unsafe advice / Other and an optional comment (`POST /ask/report`, `web/src/components/ReportAnswer.tsx`). It emails the org inbox the reason, comment, user id and time (never the question or answer) and shows in the app too (not a payment). If the AI-generated content form asks: "users can report or flag offensive AI content in the app" = yes. Not advertised in the listing.
 2. **Better deals stay on** (`DEALS_ENABLED=on`, sponsored offers with a commission disclosure). Fine for Play as written; drop the listing bullet if you'd rather launch without them.
 3. **Reviewer demo account data:** needs the fabricated data listed under the shot list before screenshots and before review.
 
