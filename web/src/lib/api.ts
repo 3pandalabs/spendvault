@@ -6,6 +6,7 @@
 // authorization boundary.
 
 import { APP_PAYMENTS_ERROR, APP_PAYMENTS_MESSAGE, isInAndroidApp, isPaymentRequest } from "./appPayments";
+import type { AskReportBody } from "./askReport";
 import type { BalanceTransferInput, BalanceTransferResult, CardBonus, CardBonusInput, CardFees, CardsOverview } from "./cardTypes";
 import type {
   Account,
@@ -520,6 +521,8 @@ export const deleteSavingRule = (id: string) => call<void>(`/saving-rules/${enc(
 export const settleSavingRules = (goalId: string) => call<SavingRules>("/saving-rules/settle", { method: "POST", body: { goalId } });
 export const getAskUsage = () => call<AskUsage>("/ask/usage");
 export const ask = (question: string, history: AskTurn[] = []) => call<AskAnswer>("/ask", { method: "POST", body: { question, history } });
+/** → 204. Flags an AI answer; never sends the question or answer text. */
+export const reportAskAnswer = (body: AskReportBody) => call<void>("/ask/report", { method: "POST", body });
 
 // ---- whatsapp ----
 
