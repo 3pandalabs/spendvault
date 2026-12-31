@@ -14,11 +14,11 @@
 const SHA256_CERT_FINGERPRINTS = [
   // Upload key: C:\Users\Anil\Documents\keys\spendvault-upload.jks, alias "upload".
   "86:A9:23:C4:E9:C1:74:8F:BA:30:0B:20:56:68:F1:4B:5C:A7:E7:7D:AE:DE:C6:63:7B:A5:B3:29:5A:E0:3E:51",
-  // TODO(play-app-signing): after creating the app in Play Console, open
-  // Test and release → Setup → App signing → "Copy all certificate fingerprints"
-  // and add EVERY SHA-256 it lists here (App Signing key + any "Quantum-ready"
-  // key), then deploy the web app BEFORE promoting a release. Until then,
-  // installs from Play show a URL bar.
+  // Play App Signing keys (Play Console app 4974797314588819623, copied 2026-12-30):
+  // classical key
+  "48:A7:66:7C:9B:CF:D3:D1:CB:D3:76:51:E8:06:BD:A5:41:68:18:9F:D9:22:9B:9A:46:0B:D1:CA:A2:45:51:DA",
+  // post-quantum (quantum-ready) key
+  "FD:7A:B4:1E:93:C2:54:FB:2B:35:BA:9C:24:CD:F1:E4:D7:BF:27:A1:8E:CA:61:11:7B:C3:CC:9C:A2:AA:65:45",
 ];
 
 const statements = [
