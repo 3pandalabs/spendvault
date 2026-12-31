@@ -16,6 +16,7 @@ import { categoryLabel } from "../lib/insights/util.js";
 import { invalid, notFound } from "../lib/errors.js";
 import { toDbAmount } from "../lib/money.js";
 import { hasFeature } from "../lib/plan.js";
+import { regionFeatures } from "../lib/region.js";
 import { userBasicsRow } from "../lib/toolsDb.js";
 import { todayFor } from "../lib/userTime.js";
 
@@ -42,9 +43,10 @@ const params = z.object({ accountId: z.string().uuid() });
 export async function cardRewardRoutes(fastify: FastifyInstance) {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
 
-  app.get("/cards/catalog", { preHandler: requireAuth }, async () => ({
+  app.get("/cards/catalog", { preHandler: requireAuth }, async (req) => ({
     asOf: CARD_CATALOG_AS_OF,
-    items: CARD_CATALOG.map(catalogView),
+    // US cards: India users get none (custom rates still work; lib/region.ts).
+    items: regionFeatures((await userBasicsRow(req.userId!))?.baseCurrency).cardCatalog ? CARD_CATALOG.map(catalogView) : [],
     categories: REWARD_CATEGORIES.map((key) => ({ key, label: categoryLabel(key) })),
   }));
 
@@ -53,7 +55,10 @@ export async function cardRewardRoutes(fastify: FastifyInstance) {
     const u = await userBasicsRow(userId);
     if (!u) throw notFound();
     const includeMissed = hasFeature(await planOf(userId), "card_rewards_history");
-    return cardRewardsFor(userId, u.baseCurrency, todayFor(u), includeMissed);
+    const r = await cardRewardsFor(userId, u.baseCurrency, todayFor(u), includeMissed);
+    // India users: no US catalog hints and no "a flat 2% card" example (lib/region.ts).
+    if (!regionFeatures(u.baseCurrency).cardCatalog) return { ...r, flatExample: null, cards: r.cards.map((c) => ({ ...c, suggestedCatalogKey: null })) };
+    return r;
   });
 
   /** The caller's own account, else 404; a non-card account → 400 not_a_card. */

@@ -29,8 +29,8 @@ type ConnRow = typeof bankConnections.$inferSelect;
 
 export class BankConflictError extends Error {}
 
-export async function gateUser(userId: string): Promise<{ id: string; email: string | null } | null> {
-  const [u] = await db.select({ id: users.id, email: users.email }).from(users).where(and(eq(users.id, userId), isNull(users.deletedAt))).limit(1);
+export async function gateUser(userId: string): Promise<{ id: string; email: string | null; baseCurrency?: string } | null> {
+  const [u] = await db.select({ id: users.id, email: users.email, baseCurrency: users.baseCurrency }).from(users).where(and(eq(users.id, userId), isNull(users.deletedAt))).limit(1);
   return u ?? null;
 }
 

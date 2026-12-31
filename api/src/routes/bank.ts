@@ -11,6 +11,7 @@ import { env } from "../env.js";
 import { planOf } from "../lib/billing/entitlements.js";
 import { keyedLimiter } from "../lib/clientKey.js";
 import { hasFeature, plusRequired } from "../lib/plan.js";
+import { regionFeatures } from "../lib/region.js";
 import { bankAllowedFor, bankModeNow, bankProvider, connectConfig, providerByName } from "../lib/bank/config.js";
 import * as store from "../lib/bank/db.js";
 import { checkNonce, connectionView, makeNonce, type BankMode } from "../lib/bank/gate.js";
@@ -24,7 +25,8 @@ type Conn = NonNullable<Awaited<ReturnType<typeof store.connectionOf>>>;
 export type BankRouteDeps = {
   mode: () => BankMode;
   allowed: (user: { id: string; email: string | null }) => boolean;
-  gateUser: (userId: string) => Promise<{ id: string; email: string | null } | null>;
+  /** baseCurrency "INR" (India user) → 404: Financial Connections is US only (lib/region.ts). */
+  gateUser: (userId: string) => Promise<{ id: string; email: string | null; baseCurrency?: string } | null>;
   hasBankSync: (userId: string) => Promise<boolean>;
   /** The provider NEW links use. */
   provider: () => BankProvider | null;
@@ -100,7 +102,7 @@ export function makeBankRoutes(deps: BankRouteDeps) {
     if (!req.userId) return;
     if (deps.mode() === "off") return notFound(reply);
     const u = await deps.gateUser(req.userId);
-    if (!u || !deps.allowed(u)) return notFound(reply);
+    if (!u || !regionFeatures(u.baseCurrency).bankLinking || !deps.allowed(u)) return notFound(reply);
     if (!(await deps.hasBankSync(req.userId))) return reply.code(402).send(plusRequired("bank_sync"));
   };
 

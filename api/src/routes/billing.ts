@@ -12,7 +12,8 @@ import { billingSummary } from "../lib/billing/entitlements.js";
 import { createCheckoutSession, createPortalSession, priceIdFor, stripeConfigured } from "../lib/billing/stripe.js";
 import { reduceStripeEvent, verifyStripeSignature, type PlanUpdate, type StripeEvent } from "../lib/billing/stripeEvents.js";
 import { keyedLimiter } from "../lib/clientKey.js";
-import { FEATURE_PLANS, FREE_CORE, FREE_LIMITS, INTERVALS, PLUS_FEATURES, PLUS_PRICES, priceCurrencyFor } from "../lib/plan.js";
+import { FEATURE_PLANS, FREE_CORE, FREE_LIMITS, INTERVALS, PLUS_FEATURES, PLUS_PRICES } from "../lib/plan.js";
+import { billingNotInRegion, stripeBillingAllowed } from "../lib/region.js";
 
 const checkoutLimiter = keyedLimiter(10, 60 * 60_000);
 
@@ -49,7 +50,8 @@ export async function billingRoutes(fastify: FastifyInstance) {
   // Public: what Plus costs and includes (the Plan page and the home page).
   app.get("/billing/plans", async () => ({
     enabled: env.BILLING,
-    prices: PLUS_PRICES,
+    // Stripe prices for USD only: India users never see or pay a Stripe price (lib/region.ts).
+    prices: { USD: PLUS_PRICES.USD },
     // Better deals / savings offers stay invisible until their flags are on.
     features: PLUS_FEATURES.filter((key) => (key !== "deals" || env.DEALS_ENABLED) && (key !== "savings_offers" || env.SAVINGS_OFFERS_ENABLED)).map((key) => ({ key, label: FEATURE_PLANS[key].label, plan: FEATURE_PLANS[key].plan })),
     freeCore: FREE_CORE,
@@ -61,13 +63,15 @@ export async function billingRoutes(fastify: FastifyInstance) {
     { preHandler: requireAuth, schema: { body: z.object({ interval: z.enum(INTERVALS) }).strict() } },
     async (req, reply) => {
       const userId = req.userId!;
+      const [u] = await db.select().from(users).where(and(eq(users.id, userId), isNull(users.deletedAt))).limit(1);
+      if (!u) return reply.code(401).send({ error: "not_authenticated" });
+      // India: never Stripe, whatever BILLING says (paid plans there = Google Play later).
+      if (!stripeBillingAllowed(u.baseCurrency)) return reply.code(409).send(billingNotInRegion());
       if (!env.BILLING) return reply.code(409).send({ error: "billing_off", code: "CONFLICT" });
       if (!stripeConfigured()) return reply.code(503).send({ error: "billing_unavailable", code: "UNAVAILABLE" });
       if (!checkoutLimiter(userId)) return reply.code(429).send({ error: "rate_limited" });
-      const [u] = await db.select().from(users).where(and(eq(users.id, userId), isNull(users.deletedAt))).limit(1);
-      if (!u) return reply.code(401).send({ error: "not_authenticated" });
       if (billingSummary(u).plan === "plus") return reply.code(409).send({ error: "already_plus", code: "CONFLICT" });
-      const cur = priceCurrencyFor(u.baseCurrency);
+      const cur = "USD" as const;
       const priceId = priceIdFor(cur, req.body.interval);
       if (!priceId) return reply.code(503).send({ error: "billing_unavailable", code: "UNAVAILABLE" });
       try {
@@ -83,9 +87,10 @@ export async function billingRoutes(fastify: FastifyInstance) {
 
   app.post("/billing/portal", { preHandler: requireAuth }, async (req, reply) => {
     const userId = req.userId!;
+    const [u] = await db.select({ customerId: users.stripeCustomerId, baseCurrency: users.baseCurrency }).from(users).where(eq(users.id, userId)).limit(1);
+    if (u && !stripeBillingAllowed(u.baseCurrency)) return reply.code(409).send(billingNotInRegion());
     if (!env.BILLING) return reply.code(409).send({ error: "billing_off", code: "CONFLICT" });
     if (!stripeConfigured()) return reply.code(503).send({ error: "billing_unavailable", code: "UNAVAILABLE" });
-    const [u] = await db.select({ customerId: users.stripeCustomerId }).from(users).where(eq(users.id, userId)).limit(1);
     if (!u?.customerId) return reply.code(409).send({ error: "no_subscription", code: "CONFLICT" });
     try {
       return { url: (await createPortalSession(u.customerId, `${env.WEB_ORIGIN}/plan`)).url };
